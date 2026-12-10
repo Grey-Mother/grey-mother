@@ -1,0 +1,55 @@
+# Values for the grey-mother chart.
+#
+# The chart installs three components, each from its own chart: forge, forge-controller and
+# agent. This file holds only what connects them. Everything else is a setting of one component:
+# put it under that component's name. For example, to give forge two replicas:
+#
+#   forge:
+#     replicaCount: 2
+#
+# All settings of a component are in its own values file:
+#   forge             https://github.com/Grey-Mother/forge/blob/main/chart/forge/values.yaml
+#   forge-controller  https://github.com/Grey-Mother/forge-controller/blob/main/chart/forge-controller/values.yaml
+#   agent             https://github.com/Grey-Mother/agent/blob/main/chart/agent/values.yaml
+#
+# Prerequisites. The chart installs none of them (see the README):
+#   - Kafka, with the topic forge publishes to (forge.kafka.stationRequestedTopic)
+#   - a Postgres database for forge, and the Secret forge-postgres with its connection string
+#   - an LLM gateway (LiteLLM), and the Secret litellm-agent-key with a key for the agents
+#   - a GitHub App, and the Secret github-app with its ID, organization and private key
+
+# Settings every component reads. A component's own value wins when both are set.
+global:
+  kafka:
+    # Required. Broker addresses as host:port, for example [kafka.kafka.svc:9092].
+    brokers: []
+
+# The API. Owns the tickets, stores them in Postgres and publishes run requests to Kafka.
+forge:
+  # The Service is named "forge" whatever the release is called, because the other components
+  # are given its address below. Change it and you must change those addresses too.
+  fullnameOverride: forge
+
+# Takes run requests from Kafka and starts the agent Jobs.
+forge-controller:
+  fullnameOverride: forge-controller
+  # Where the controller reaches forge. It does not start without these two.
+  # Helm replaces a list as a whole: when you set extraEnv yourself, repeat these two entries.
+  extraEnv:
+    - { name: FORGE_API_URL, value: "http://forge:3000" }
+    - { name: FORGE_API_TIMEOUT_MS, value: "5000" }
+
+# The agent runs: the Job template the controller starts Jobs from, and the network policy of
+# the agent pods. It installs no running workload.
+agent:
+  # Where a run gets its input from and reports to.
+  forge:
+    url: http://forge:3000
+  networkPolicy:
+    # Lets agent pods reach the forge pods. The rule matches them by label in any namespace.
+    # To limit it to this namespace, add:
+    #   namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: <namespace> } }
+    forge:
+      podSelector:
+        matchLabels: { app.kubernetes.io/name: forge }
+      port: 3000

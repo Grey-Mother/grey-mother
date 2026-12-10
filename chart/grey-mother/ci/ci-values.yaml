@@ -1,0 +1,7 @@
+# The smallest set of values the chart renders with. CI lints and renders the chart with it.
+global:
+  kafka:
+    brokers: [kafka.kafka.svc:9092]
+agent:
+  llm:
+    defaultModel: test-model

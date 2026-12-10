@@ -1,0 +1,74 @@
+# Publishes the chart, started by hand (Actions tab, "release:tag", Run workflow) by an admin.
+# The version is the one in chart/grey-mother/Chart.yaml: raise it in a pull request, together
+# with the component versions it names, and then run this. It
+#   1. checks the chart with the component charts named in Chart.lock
+#   2. publishes it to oci://ghcr.io/grey-mother/charts/grey-mother
+#   3. creates the tag vX.Y.Z and the GitHub release with its notes
+# A version that already has a tag is refused, so a release is never replaced.
+name: 'release:tag'
+run-name: 'release:tag by ${{ github.actor }}'
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Only an admin may release, and only from the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error::A release is made from $DEFAULT_BRANCH, not from $GITHUB_REF_NAME"
+            exit 1
+          fi
+          permission="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$GITHUB_TRIGGERING_ACTOR/permission" --jq .permission)"
+          if [ "$permission" != "admin" ]; then
+            echo "::error::Only an admin of this repository can release. $GITHUB_TRIGGERING_ACTOR has '$permission' access."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - name: The version in Chart.yaml has no release yet
+        id: version
+        run: |
+          version="$(awk '/^version:/ { print $2 }' chart/grey-mother/Chart.yaml)"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The version in Chart.yaml, '$version', is not X.Y.Z"
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null; then
+            echo "::error::v$version is already released. Raise the version in chart/grey-mother/Chart.yaml first."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: azure/setup-helm@v5
+      - name: Check the chart
+        run: |
+          helm dependency build chart/grey-mother
+          helm lint chart/grey-mother --strict -f chart/grey-mother/ci/ci-values.yaml
+          helm template grey-mother chart/grey-mother -f chart/grey-mother/ci/ci-values.yaml > /dev/null
+      - name: Publish the chart
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          helm package chart/grey-mother
+          echo "${{ github.token }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm push "grey-mother-$VERSION.tgz" oci://ghcr.io/grey-mother/charts
+      - name: Create the tag and the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.version.outputs.version }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes

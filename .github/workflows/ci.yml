@@ -1,0 +1,35 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  chart:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+      # Downloads the component charts named in Chart.lock. It fails when Chart.yaml and
+      # Chart.lock disagree: run "helm dependency update chart/grey-mother" and commit the lock.
+      - name: Download the component charts
+        run: helm dependency build chart/grey-mother
+      - name: Lint
+        run: helm lint chart/grey-mother --strict -f chart/grey-mother/ci/ci-values.yaml
+      - name: Render
+        run: helm template grey-mother chart/grey-mother --namespace grey-mother -f chart/grey-mother/ci/ci-values.yaml > rendered.yaml
+      # Once in the controller's Deployment and once in each container of the agent's Job template.
+      - name: The parts are given forge's address
+        run: |
+          count="$(grep -c 'http://forge:3000' rendered.yaml)"
+          [ "$count" -eq 3 ] || { echo "::error::Expected forge's address 3 times in the rendered chart, found $count"; exit 1; }
+      - name: The README names the versions in Chart.yaml
+        run: |
+          version() { awk -v name="$1" '$1 == "-" && $2 == "name:" { found = ($3 == name) } found && $1 == "version:" { print $2; exit }' chart/grey-mother/Chart.yaml; }
+          chart="$(awk '/^version:/ { print $2 }' chart/grey-mother/Chart.yaml)"
+          row="| $chart | $(version forge) | $(version forge-controller) | $(version agent) |"
+          grep -qF "$row" README.md || { echo "::error::README.md has no Versions row: $row"; exit 1; }

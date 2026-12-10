@@ -1,0 +1,20 @@
+Grey-Mother {{ .Chart.Version }} is installed in namespace {{ .Release.Namespace }}:
+
+  forge             the API                    Deployment "{{ .Values.forge.fullnameOverride }}"
+  forge-controller  starts the agent Jobs      Deployment "{{ index .Values "forge-controller" "fullnameOverride" }}"
+  agent             the Job template           ConfigMap "agent-job-template"
+
+Check that both Deployments started:
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ .Values.forge.fullnameOverride }}
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ index .Values "forge-controller" "fullnameOverride" }}
+
+If one does not start, look at what it is waiting for:
+  kubectl -n {{ .Release.Namespace }} get pods
+  kubectl -n {{ .Release.Namespace }} logs deployment/{{ .Values.forge.fullnameOverride }}
+
+The usual causes are a prerequisite that is missing: a Secret (forge-postgres, github-app,
+litellm-agent-key), the Kafka topic, or a Kafka broker address that cannot be reached.
+
+The API, from your machine:
+  kubectl -n {{ .Release.Namespace }} port-forward service/{{ .Values.forge.fullnameOverride }} 3000
+  curl http://localhost:3000/health

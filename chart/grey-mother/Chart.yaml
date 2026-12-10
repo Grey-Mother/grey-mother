@@ -1,0 +1,25 @@
+apiVersion: v2
+name: grey-mother
+description: The Grey-Mother software factory. Installs forge, forge-controller and the agent in one namespace, already connected to each other.
+type: application
+# The version of this chart. Each version names one version of every component (below), so a
+# version of Grey-Mother is a set of component versions that belong together.
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/Grey-Mother/grey-mother
+sources:
+  - https://github.com/Grey-Mother/grey-mother
+keywords: [grey-mother, ai, agents, coding-agent, software-factory]
+
+# Every component keeps its chart in its own repository and publishes it to
+# oci://ghcr.io/grey-mother/charts. Raise a version here to take a component's new release.
+dependencies:
+  - name: forge
+    version: 1.0.0
+    repository: oci://ghcr.io/grey-mother/charts
+  - name: forge-controller
+    version: 1.0.0
+    repository: oci://ghcr.io/grey-mother/charts
+  - name: agent
+    version: 0.1.0
+    repository: oci://ghcr.io/grey-mother/charts

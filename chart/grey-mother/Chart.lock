@@ -1,0 +1,12 @@
+dependencies:
+- name: forge
+  repository: oci://ghcr.io/grey-mother/charts
+  version: 1.0.0
+- name: forge-controller
+  repository: oci://ghcr.io/grey-mother/charts
+  version: 1.0.0
+- name: agent
+  repository: oci://ghcr.io/grey-mother/charts
+  version: 0.1.0
+digest: sha256:12d32e67bee509d756929f29f6993b5eed9157b68ed096fd139c28ac1ef81c6d
+generated: "2026-12-10T16:12:53.590076+02:00"
