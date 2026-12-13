@@ -46,9 +46,9 @@ factory, with its parts already connected to each other.
 
 | Part | What it does | Repository |
 |---|---|---|
-| **forge** | The API. Owns the tickets and the stations each one passes through (plan, code, review), and stores them in Postgres. Asks for a run by publishing a message to Kafka. | [Grey-Mother/forge](https://github.com/Grey-Mother/forge) |
+| **forge** | The API. Owns the tickets and the stations each one passes through (plan, build, review, deploy), and stores them in Postgres. Asks for a run by publishing a message to Kafka. | [Grey-Mother/forge](https://github.com/Grey-Mother/forge) |
 | **forge-controller** | Takes the run requests from Kafka and starts a Kubernetes Job for each one. | [Grey-Mother/forge-controller](https://github.com/Grey-Mother/forge-controller) |
-| **agent** | What runs inside the Job: one agent run (plan, code or review) with a short-lived GitHub token. It gets its input from forge and reports its result back to forge. | [Grey-Mother/agent](https://github.com/Grey-Mother/agent) |
+| **agent** | What runs inside the Job: one agent run (plan, build, review or deploy) with a short-lived GitHub token. It gets its input from forge and reports its result back to forge. | [Grey-Mother/agent](https://github.com/Grey-Mother/agent) |
 
 Each part has its own repository, its own releases and its own Helm chart. The chart here
 depends on those three charts and adds only what connects them.
@@ -66,7 +66,7 @@ flowchart LR
     kafka{{Kafka}}
     ctl[forge-controller]
     subgraph jobs [Kubernetes Job, one per run]
-      job[agent<br/>plan · build · review]
+      job[agent<br/>plan · build · review · deploy]
     end
     forge --> pg
     forge -- station requested --> kafka --> ctl -- creates Job --> job
