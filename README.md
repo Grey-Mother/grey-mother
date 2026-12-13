@@ -31,24 +31,84 @@ factory, with its parts already connected to each other.
 > **Status: early.** The parts are being built and connected, and the factory does not yet run
 > a ticket from start to finish. See [What is not there yet](#-what-is-not-there-yet).
 
+## ✨ Why Grey-Mother
+
+- **The judge never did the work.** The agent that reviews a change is a separate run from the one
+  that wrote it, so no agent approves its own work.
+- **Only Forge writes.** Agents report to Forge; they never touch its data. Only Forge's state
+  machine moves a ticket, so every ticket's history is one place you can trust.
+- **People step in at the checkpoints, not everywhere.** The ticket's risk decides where a person has
+  to approve. Low-risk changes go straight through.
+- **Yours, end to end.** It runs on your cluster, calls your model gateway with a budget you set,
+  gives each run a short-lived GitHub token, and keeps the agent pods behind a NetworkPolicy.
+
 ## 🧩 The parts
 
 | Part | What it does | Repository |
 |---|---|---|
 | **forge** | The API. Owns the tickets and the stations each one passes through (plan, code, review), and stores them in Postgres. Asks for a run by publishing a message to Kafka. | [Grey-Mother/forge](https://github.com/Grey-Mother/forge) |
-| **forge-controller** | Takes the run requests from Kafka and starts a Kubernetes Job for each one. | [Grey-Mother/forge-controller](https://github.com/Grey-Mother/forge-controller) |
-| **agent** | What runs inside the Job: one agent run (plan, code or review) with a short-lived GitHub token. It gets its input from forge and reports its result back to forge. | [Grey-Mother/agent](https://github.com/Grey-Mother/agent) |
+| **forge-controller** · *the Blacksmith* | Takes the run requests from Kafka and starts a Kubernetes Job for each one. | [Grey-Mother/forge-controller](https://github.com/Grey-Mother/forge-controller) |
+| **agent** · *the Apprentice* | What runs inside the Job: one agent run (plan, code or review) with a short-lived GitHub token. It gets its input from forge and reports its result back to forge. | [Grey-Mother/agent](https://github.com/Grey-Mother/agent) |
 
 Each part has its own repository, its own releases and its own Helm chart. The chart here
 depends on those three charts and adds only what connects them.
 
 ## 🔁 How a ticket moves
 
+```mermaid
+flowchart LR
+  dev([👤 Developer]) -.-> ui[Forge-UI]
+  ui -.-> forge
+  dev --> forge
+  subgraph cluster [Your Kubernetes cluster]
+    forge[⚒️ Forge<br/>API + state machine]
+    pg[(Postgres)]
+    kafka{{Kafka}}
+    ctl[🔥 forge-controller<br/>the Blacksmith]
+    job[🛠️ agent Job<br/>the Apprentice]
+    forge --> pg
+    forge -- station requested --> kafka --> ctl -- starts --> job
+    job -- input · result --> forge
+  end
+  job -- branches · PRs --> gh[GitHub]
+  job --> llm[LLM gateway]
+  gh -. webhooks .-> forge
+  forge -. deploy .-> argo[ArgoCD]
+  classDef future stroke-dasharray: 4 4
+  class ui,argo future
+```
+
+<sub>Dashed: planned, not built yet.</sub>
+
 1. A ticket is created in forge.
 2. Forge publishes a run request for the ticket's next station to Kafka.
 3. forge-controller reads the request and starts a Job from the agent's Job template.
 4. The agent in that Job asks forge for its input, does the work, and reports the result to forge.
 5. Forge records the result and moves the ticket to its next station, which is step 2 again.
+
+## 🎚️ You choose how much it does alone
+
+Every ticket carries a risk level, from `R0` to `R3`. Forge reads it to decide where a person has to
+approve. A ticket with no risk set is treated as `R3`.
+
+```mermaid
+flowchart LR
+  T[🎫 Ticket] --> P[🧠 Plan] --> B[🔨 Build] --> R[🔍 Review] --> D[🚢 Deploy] -.-> M[📈 Monitor] -.-> X[⏪ Revert]
+  T -- R0 --> B
+  P -- R2 · R3 --> G1{{👤 Approve plan}} --> B
+  R -- R1 and up --> G2{{👤 Approve code}} --> D
+  R -- R0 --> D
+  classDef human fill:#fff4e6,stroke:#e8590c,color:#e8590c
+  classDef future stroke-dasharray: 4 4
+  class G1,G2 human
+  class D,M,X future
+```
+
+| Risk | Plan | A person approves the plan | A person approves the code |
+|---|---|---|---|
+| `R0` | skipped | | |
+| `R1` | ✅ | | 👤 |
+| `R2`, `R3` | ✅ | 👤 | 👤 |
 
 ## 📋 What you need first
 
