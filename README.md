@@ -1,27 +1,87 @@
-# Grey-Mother
+<p align="center">
+  <img src=".github/assets/grey-mother.png" alt="Grey-Mother poster: a samurai seated on a chair, holding a green katana" width="240">
+</p>
+
+<h1 align="center">Grey-Mother</h1>
+
+<h3 align="center">🗡️ Give it a ticket. It ships to production.</h3>
+
+<p align="center">An open-source software factory: AI agents plan, code and review the change.<br>When the risk is low, they deploy it, watch it and roll it back if it breaks. On your own Kubernetes cluster.</p>
+
+<p align="center">
+  <a href="https://github.com/Grey-Mother/grey-mother/actions/workflows/ci.yml"><img src="https://github.com/Grey-Mother/grey-mother/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="chart/grey-mother/Chart.yaml"><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FGrey-Mother%2Fgrey-mother%2Fmain%2Fchart%2Fgrey-mother%2FChart.yaml&query=%24.version&label=chart&color=2b3cf5&logo=helm" alt="Chart version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Grey-Mother/grey-mother?color=2b3cf5" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/kubernetes-ready-326ce5?logo=kubernetes&logoColor=white" alt="Kubernetes">
+  <img src="https://img.shields.io/badge/status-early-3ddc4a" alt="Status: early">
+  <a href="https://github.com/Grey-Mother/grey-mother/commits/main"><img src="https://img.shields.io/github/last-commit/Grey-Mother/grey-mother?color=8a8a8a" alt="Last commit"></a>
+</p>
+
+---
 
 Grey-Mother is an open-source software factory. You give it a ticket; AI agents plan the change,
-write the code and review it, and you get pull requests to approve. It runs on your own
-Kubernetes cluster, with your own model gateway and your own GitHub App.
+write the code and review it, and you get pull requests to approve. When a change's risk is low,
+the factory takes it the rest of the way: it deploys it to production, monitors it and reverts it
+if something goes wrong. It runs on your own Kubernetes cluster, with your own model gateway and
+your own GitHub App.
 
 This repository is where you start. It holds the one Helm chart that installs the whole
 factory, with its parts already connected to each other.
 
 > **Status: early.** The parts are being built and connected, and the factory does not yet run
-> a ticket from start to finish. See [What is not there yet](#what-is-not-there-yet).
+> a ticket from start to finish. See [What is not there yet](#-what-is-not-there-yet).
 
-## The parts
+## ✨ Why Grey-Mother
+
+- **The judge never did the work.** The agent that reviews a change is a separate run from the one
+  that wrote it, so no agent approves its own work.
+- **Only Forge writes.** Agents report to Forge; they never touch its data. Only Forge's state
+  machine moves a ticket, so every ticket's history is one place you can trust.
+- **People step in at the checkpoints, not everywhere.** The ticket's risk decides where a person has
+  to approve. Low-risk changes go straight through.
+- **Yours, end to end.** It runs on your cluster, calls your model gateway with a budget you set,
+  gives each run a short-lived GitHub token, and keeps the agent pods behind a NetworkPolicy.
+
+## 🧩 The parts
 
 | Part | What it does | Repository |
 |---|---|---|
-| **forge** | The API. Owns the tickets and the stations each one passes through (plan, code, review), and stores them in Postgres. Asks for a run by publishing a message to Kafka. | [Grey-Mother/forge](https://github.com/Grey-Mother/forge) |
+| **forge** | The API. Owns the tickets and the stations each one passes through (plan, build, review, deploy), and stores them in Postgres. Asks for a run by publishing a message to Kafka. | [Grey-Mother/forge](https://github.com/Grey-Mother/forge) |
 | **forge-controller** | Takes the run requests from Kafka and starts a Kubernetes Job for each one. | [Grey-Mother/forge-controller](https://github.com/Grey-Mother/forge-controller) |
-| **agent** | What runs inside the Job: one agent run (plan, code or review) with a short-lived GitHub token. It gets its input from forge and reports its result back to forge. | [Grey-Mother/agent](https://github.com/Grey-Mother/agent) |
+| **agent** | What runs inside the Job: one agent run (plan, build, review or deploy) with a short-lived GitHub token. It gets its input from forge and reports its result back to forge. | [Grey-Mother/agent](https://github.com/Grey-Mother/agent) |
 
 Each part has its own repository, its own releases and its own Helm chart. The chart here
 depends on those three charts and adds only what connects them.
 
-## How a ticket moves
+## 🔁 How a ticket moves
+
+```mermaid
+flowchart LR
+  dev([Developer]) -.-> ui[Forge-UI]
+  ui -.-> forge
+  dev --> forge
+  subgraph cluster [Your Kubernetes cluster]
+    forge[Forge]
+    pg[(Postgres)]
+    kafka{{Kafka}}
+    ctl[forge-controller]
+    subgraph jobs [Kubernetes Job, one per run]
+      job[agent<br/>plan · build · review · deploy]
+    end
+    forge --> pg
+    forge -- station requested --> kafka --> ctl -- creates Job --> job
+    job -- input · result --> forge
+  end
+  job -- branches · PRs --> gh[GitHub]
+  job -. context .-> unb[Unblocked]
+  job -. deploy · monitor · revert .-> argo[ArgoCD]
+  job --> llm[LLM gateway]
+  gh -. webhooks .-> forge
+  classDef future stroke-dasharray: 4 4
+  class ui,argo,unb future
+```
+
+<sub>Dashed: planned, not built yet.</sub>
 
 1. A ticket is created in forge.
 2. Forge publishes a run request for the ticket's next station to Kafka.
@@ -29,7 +89,34 @@ depends on those three charts and adds only what connects them.
 4. The agent in that Job asks forge for its input, does the work, and reports the result to forge.
 5. Forge records the result and moves the ticket to its next station, which is step 2 again.
 
-## What you need first
+## 🎚️ You choose how much it does alone
+
+Every ticket carries a risk level, from `R0` to `R3`. Forge reads it to decide where a person has to
+approve. A ticket with no risk set is treated as `R3`.
+
+```mermaid
+flowchart LR
+  T[Ticket] -- R1 · R2 · R3 --> P[Plan]
+  T -- R0 --> B[Build]
+  P -- R1 --> B
+  P -- R2 · R3 --> G1{{Approve plan}} --> B
+  B --> R[Review]
+  R -- R0 --> D[Deploy]
+  R -- R1 · R2 · R3 --> G2{{Approve code}} --> D
+  D -.-> M[Monitor] -.-> X[Revert]
+  classDef human fill:#fff4e6,stroke:#e8590c,color:#e8590c
+  classDef future stroke-dasharray: 4 4
+  class G1,G2 human
+  class D,M,X future
+```
+
+| Risk | Plan | A person approves the plan | A person approves the code |
+|---|---|---|---|
+| `R0` | skipped | | |
+| `R1` | ✅ | | 👤 |
+| `R2`, `R3` | ✅ | 👤 | 👤 |
+
+## 📋 What you need first
 
 The chart installs none of these. Set them up before you install it.
 
@@ -65,7 +152,7 @@ kubectl -n grey-mother create secret generic litellm-agent-key \
   --from-literal=LLM_API_KEY=sk-...
 ```
 
-## Install
+## 🚀 Install
 
 Write a values file with what is yours:
 
@@ -94,7 +181,7 @@ chart's notes tell you how to check that forge and forge-controller started.
 If your gateway is not LiteLLM in the namespace `litellm`, also set `agent.networkPolicy.llm`,
 so the agent pods may reach it.
 
-## Configure
+## ⚙️ Configure
 
 The chart's own values are few: the Kafka brokers, and the addresses that connect the parts.
 They are in [chart/grey-mother/values.yaml](chart/grey-mother/values.yaml).
@@ -122,7 +209,7 @@ The settings of each part are described in its own values file:
 The chart names forge's Service `forge`, whatever you call the release, because the other parts
 are given that address. So one namespace holds one Grey-Mother.
 
-## Versions
+## 🔖 Versions
 
 A version of this chart names one version of each part, so it is a set of versions that belong
 together. Upgrade the factory by upgrading this chart, not the parts one by one.
@@ -131,7 +218,7 @@ together. Upgrade the factory by upgrading this chart, not the parts one by one.
 |---|---|---|---|
 | 0.1.0 | 1.0.0 | 1.0.0 | 0.1.0 |
 
-## What is not there yet
+## 🚧 What is not there yet
 
 The chart installs, forge and forge-controller start, and a ticket created in forge puts its
 run request on Kafka. From there on:
@@ -140,9 +227,11 @@ run request on Kafka. From there on:
   so a request waits on the topic and no Job starts.
 - **forge-controller and the agent do not agree on the Job template yet.** The controller fills
   in a template in its own way, and the agent's template expects another.
+- **Deploy, monitor and revert are not built yet.** Forge already has a `deploy` station and gives
+  every ticket a risk level from `R0` to `R3`, but nothing runs at that station yet.
 - **forge-ui**, the web interface, is not part of the chart yet.
 
-## Releasing
+## 📦 Releasing
 
 For maintainers. A release of this chart is a set of component versions that were tested
 together.
@@ -150,11 +239,11 @@ together.
 1. In a pull request, raise the component versions in
    [chart/grey-mother/Chart.yaml](chart/grey-mother/Chart.yaml) and the chart's own `version`,
    run `helm dependency update chart/grey-mother` and commit the changed `Chart.lock`, and add
-   the row to the [Versions](#versions) table. CI checks that the three agree.
+   the row to the [Versions](#-versions) table. CI checks that the three agree.
 2. After the merge, an admin starts the **release:tag** workflow from the Actions tab. It
    publishes the chart with the version in `Chart.yaml`, then creates the tag and the GitHub
    release. A version that is already released is refused.
 
-## License
+## ⚖️ License
 
 [Apache-2.0](LICENSE)
