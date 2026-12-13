@@ -61,7 +61,7 @@ flowchart LR
   ui -.-> forge
   dev --> forge
   subgraph cluster [Your Kubernetes cluster]
-    forge[Forge<br/>API + state machine]
+    forge[Forge]
     pg[(Postgres)]
     kafka{{Kafka}}
     ctl[forge-controller]
@@ -96,11 +96,14 @@ approve. A ticket with no risk set is treated as `R3`.
 
 ```mermaid
 flowchart LR
-  T[Ticket] --> P[Plan] --> B[Build] --> R[Review] --> D[Deploy] -.-> M[Monitor] -.-> X[Revert]
-  T -- R0 --> B
+  T[Ticket] -- R1 · R2 · R3 --> P[Plan]
+  T -- R0 --> B[Build]
+  P -- R1 --> B
   P -- R2 · R3 --> G1{{Approve plan}} --> B
-  R -- R1 and up --> G2{{Approve code}} --> D
-  R -- R0 --> D
+  B --> R[Review]
+  R -- R0 --> D[Deploy]
+  R -- R1 · R2 · R3 --> G2{{Approve code}} --> D
+  D -.-> M[Monitor] -.-> X[Revert]
   classDef human fill:#fff4e6,stroke:#e8590c,color:#e8590c
   classDef future stroke-dasharray: 4 4
   class G1,G2 human
