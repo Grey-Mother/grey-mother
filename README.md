@@ -74,7 +74,7 @@ flowchart LR
   end
   job -- branches · PRs --> gh[GitHub]
   job -. context .-> unb[Unblocked]
-  job -. deploy .-> argo[ArgoCD]
+  job -. deploy · monitor .-> argo[ArgoCD]
   job --> llm[LLM gateway]
   gh -. webhooks .-> forge
   classDef future stroke-dasharray: 4 4
