@@ -4,9 +4,9 @@
 
 <h1 align="center">Grey-Mother</h1>
 
-<h3 align="center">🗡️ Give it a ticket. Get back a pull request.</h3>
+<h3 align="center">🗡️ Give it a ticket. It ships to production.</h3>
 
-<p align="center">An open-source software factory: AI agents plan, code and review, on your own Kubernetes cluster.</p>
+<p align="center">An open-source software factory: AI agents plan, code and review the change.<br>When the risk is low, they deploy it, watch it and roll it back if it breaks. On your own Kubernetes cluster.</p>
 
 <p align="center">
   <a href="https://github.com/Grey-Mother/grey-mother/actions/workflows/ci.yml"><img src="https://github.com/Grey-Mother/grey-mother/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -20,8 +20,10 @@
 ---
 
 Grey-Mother is an open-source software factory. You give it a ticket; AI agents plan the change,
-write the code and review it, and you get pull requests to approve. It runs on your own
-Kubernetes cluster, with your own model gateway and your own GitHub App.
+write the code and review it, and you get pull requests to approve. When a change's risk is low,
+the factory takes it the rest of the way: it deploys it to production, monitors it and reverts it
+if something goes wrong. It runs on your own Kubernetes cluster, with your own model gateway and
+your own GitHub App.
 
 This repository is where you start. It holds the one Helm chart that installs the whole
 factory, with its parts already connected to each other.
@@ -159,6 +161,8 @@ run request on Kafka. From there on:
   so a request waits on the topic and no Job starts.
 - **forge-controller and the agent do not agree on the Job template yet.** The controller fills
   in a template in its own way, and the agent's template expects another.
+- **Deploy, monitor and revert are not built yet.** Forge already has a `deploy` station and gives
+  every ticket a risk level from `R0` to `R3`, but nothing runs at that station yet.
 - **forge-ui**, the web interface, is not part of the chart yet.
 
 ## 📦 Releasing
