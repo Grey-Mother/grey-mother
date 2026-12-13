@@ -47,8 +47,8 @@ factory, with its parts already connected to each other.
 | Part | What it does | Repository |
 |---|---|---|
 | **forge** | The API. Owns the tickets and the stations each one passes through (plan, code, review), and stores them in Postgres. Asks for a run by publishing a message to Kafka. | [Grey-Mother/forge](https://github.com/Grey-Mother/forge) |
-| **forge-controller** · *the Blacksmith* | Takes the run requests from Kafka and starts a Kubernetes Job for each one. | [Grey-Mother/forge-controller](https://github.com/Grey-Mother/forge-controller) |
-| **agent** · *the Apprentice* | What runs inside the Job: one agent run (plan, code or review) with a short-lived GitHub token. It gets its input from forge and reports its result back to forge. | [Grey-Mother/agent](https://github.com/Grey-Mother/agent) |
+| **forge-controller** | Takes the run requests from Kafka and starts a Kubernetes Job for each one. | [Grey-Mother/forge-controller](https://github.com/Grey-Mother/forge-controller) |
+| **agent** | What runs inside the Job: one agent run (plan, code or review) with a short-lived GitHub token. It gets its input from forge and reports its result back to forge. | [Grey-Mother/agent](https://github.com/Grey-Mother/agent) |
 
 Each part has its own repository, its own releases and its own Helm chart. The chart here
 depends on those three charts and adds only what connects them.
@@ -64,18 +64,19 @@ flowchart LR
     forge[⚒️ Forge<br/>API + state machine]
     pg[(Postgres)]
     kafka{{Kafka}}
-    ctl[🔥 forge-controller<br/>the Blacksmith]
-    job[🛠️ agent Job<br/>the Apprentice]
+    ctl[🔥 forge-controller]
+    job[🤖 agent Job<br/>plan · build · review]
     forge --> pg
     forge -- station requested --> kafka --> ctl -- starts --> job
     job -- input · result --> forge
   end
   job -- branches · PRs --> gh[GitHub]
+  job -. context .-> unb[Unblocked]
+  job -. deploy .-> argo[ArgoCD]
   job --> llm[LLM gateway]
   gh -. webhooks .-> forge
-  forge -. deploy .-> argo[ArgoCD]
   classDef future stroke-dasharray: 4 4
-  class ui,argo future
+  class ui,argo,unb future
 ```
 
 <sub>Dashed: planned, not built yet.</sub>
