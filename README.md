@@ -57,15 +57,15 @@ depends on those three charts and adds only what connects them.
 
 ```mermaid
 flowchart LR
-  dev([👤 Developer]) -.-> ui[Forge-UI]
+  dev([Developer]) -.-> ui[Forge-UI]
   ui -.-> forge
   dev --> forge
   subgraph cluster [Your Kubernetes cluster]
-    forge[⚒️ Forge<br/>API + state machine]
+    forge[Forge<br/>API + state machine]
     pg[(Postgres)]
     kafka{{Kafka}}
-    ctl[🔥 forge-controller]
-    job[🤖 agent Job<br/>plan · build · review]
+    ctl[forge-controller]
+    job[agent Job<br/>plan · build · review]
     forge --> pg
     forge -- station requested --> kafka --> ctl -- starts --> job
     job -- input · result --> forge
@@ -94,10 +94,10 @@ approve. A ticket with no risk set is treated as `R3`.
 
 ```mermaid
 flowchart LR
-  T[🎫 Ticket] --> P[🧠 Plan] --> B[🔨 Build] --> R[🔍 Review] --> D[🚢 Deploy] -.-> M[📈 Monitor] -.-> X[⏪ Revert]
+  T[Ticket] --> P[Plan] --> B[Build] --> R[Review] --> D[Deploy] -.-> M[Monitor] -.-> X[Revert]
   T -- R0 --> B
-  P -- R2 · R3 --> G1{{👤 Approve plan}} --> B
-  R -- R1 and up --> G2{{👤 Approve code}} --> D
+  P -- R2 · R3 --> G1{{Approve plan}} --> B
+  R -- R1 and up --> G2{{Approve code}} --> D
   R -- R0 --> D
   classDef human fill:#fff4e6,stroke:#e8590c,color:#e8590c
   classDef future stroke-dasharray: 4 4
