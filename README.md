@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/grey-mother.jpg" alt="Grey-Mother poster: a samurai seated on a chair, holding a green katana" width="420">
+  <img src=".github/assets/grey-mother.png" alt="Grey-Mother poster: a samurai seated on a chair, holding a green katana" width="240">
 </p>
 
 <h1 align="center">Grey-Mother</h1>
