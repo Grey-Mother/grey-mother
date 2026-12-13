@@ -1,4 +1,23 @@
-# Grey-Mother
+<p align="center">
+  <img src=".github/assets/grey-mother.jpg" alt="Grey-Mother poster: a samurai seated on a chair, holding a green katana" width="420">
+</p>
+
+<h1 align="center">Grey-Mother</h1>
+
+<h3 align="center">🗡️ Give it a ticket. Get back a pull request.</h3>
+
+<p align="center">An open-source software factory: AI agents plan, code and review, on your own Kubernetes cluster.</p>
+
+<p align="center">
+  <a href="https://github.com/Grey-Mother/grey-mother/actions/workflows/ci.yml"><img src="https://github.com/Grey-Mother/grey-mother/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="chart/grey-mother/Chart.yaml"><img src="https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FGrey-Mother%2Fgrey-mother%2Fmain%2Fchart%2Fgrey-mother%2FChart.yaml&query=%24.version&label=chart&color=2b3cf5&logo=helm" alt="Chart version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Grey-Mother/grey-mother?color=2b3cf5" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/kubernetes-ready-326ce5?logo=kubernetes&logoColor=white" alt="Kubernetes">
+  <img src="https://img.shields.io/badge/status-early-3ddc4a" alt="Status: early">
+  <a href="https://github.com/Grey-Mother/grey-mother/commits/main"><img src="https://img.shields.io/github/last-commit/Grey-Mother/grey-mother?color=8a8a8a" alt="Last commit"></a>
+</p>
+
+---
 
 Grey-Mother is an open-source software factory. You give it a ticket; AI agents plan the change,
 write the code and review it, and you get pull requests to approve. It runs on your own
@@ -8,9 +27,9 @@ This repository is where you start. It holds the one Helm chart that installs th
 factory, with its parts already connected to each other.
 
 > **Status: early.** The parts are being built and connected, and the factory does not yet run
-> a ticket from start to finish. See [What is not there yet](#what-is-not-there-yet).
+> a ticket from start to finish. See [What is not there yet](#-what-is-not-there-yet).
 
-## The parts
+## 🧩 The parts
 
 | Part | What it does | Repository |
 |---|---|---|
@@ -21,7 +40,7 @@ factory, with its parts already connected to each other.
 Each part has its own repository, its own releases and its own Helm chart. The chart here
 depends on those three charts and adds only what connects them.
 
-## How a ticket moves
+## 🔁 How a ticket moves
 
 1. A ticket is created in forge.
 2. Forge publishes a run request for the ticket's next station to Kafka.
@@ -29,7 +48,7 @@ depends on those three charts and adds only what connects them.
 4. The agent in that Job asks forge for its input, does the work, and reports the result to forge.
 5. Forge records the result and moves the ticket to its next station, which is step 2 again.
 
-## What you need first
+## 📋 What you need first
 
 The chart installs none of these. Set them up before you install it.
 
@@ -65,7 +84,7 @@ kubectl -n grey-mother create secret generic litellm-agent-key \
   --from-literal=LLM_API_KEY=sk-...
 ```
 
-## Install
+## 🚀 Install
 
 Write a values file with what is yours:
 
@@ -94,7 +113,7 @@ chart's notes tell you how to check that forge and forge-controller started.
 If your gateway is not LiteLLM in the namespace `litellm`, also set `agent.networkPolicy.llm`,
 so the agent pods may reach it.
 
-## Configure
+## ⚙️ Configure
 
 The chart's own values are few: the Kafka brokers, and the addresses that connect the parts.
 They are in [chart/grey-mother/values.yaml](chart/grey-mother/values.yaml).
@@ -122,7 +141,7 @@ The settings of each part are described in its own values file:
 The chart names forge's Service `forge`, whatever you call the release, because the other parts
 are given that address. So one namespace holds one Grey-Mother.
 
-## Versions
+## 🔖 Versions
 
 A version of this chart names one version of each part, so it is a set of versions that belong
 together. Upgrade the factory by upgrading this chart, not the parts one by one.
@@ -131,7 +150,7 @@ together. Upgrade the factory by upgrading this chart, not the parts one by one.
 |---|---|---|---|
 | 0.1.0 | 1.0.0 | 1.0.0 | 0.1.0 |
 
-## What is not there yet
+## 🚧 What is not there yet
 
 The chart installs, forge and forge-controller start, and a ticket created in forge puts its
 run request on Kafka. From there on:
@@ -142,7 +161,7 @@ run request on Kafka. From there on:
   in a template in its own way, and the agent's template expects another.
 - **forge-ui**, the web interface, is not part of the chart yet.
 
-## Releasing
+## 📦 Releasing
 
 For maintainers. A release of this chart is a set of component versions that were tested
 together.
@@ -150,11 +169,11 @@ together.
 1. In a pull request, raise the component versions in
    [chart/grey-mother/Chart.yaml](chart/grey-mother/Chart.yaml) and the chart's own `version`,
    run `helm dependency update chart/grey-mother` and commit the changed `Chart.lock`, and add
-   the row to the [Versions](#versions) table. CI checks that the three agree.
+   the row to the [Versions](#-versions) table. CI checks that the three agree.
 2. After the merge, an admin starts the **release:tag** workflow from the Actions tab. It
    publishes the chart with the version in `Chart.yaml`, then creates the tag and the GitHub
    release. A version that is already released is refused.
 
-## License
+## ⚖️ License
 
 [Apache-2.0](LICENSE)
