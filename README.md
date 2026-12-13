@@ -65,9 +65,11 @@ flowchart LR
     pg[(Postgres)]
     kafka{{Kafka}}
     ctl[forge-controller]
-    job[agent Job<br/>plan · build · review]
+    subgraph jobs [Kubernetes Job, one per run]
+      job[agent<br/>plan · build · review]
+    end
     forge --> pg
-    forge -- station requested --> kafka --> ctl -- starts --> job
+    forge -- station requested --> kafka --> ctl -- creates Job --> job
     job -- input · result --> forge
   end
   job -- branches · PRs --> gh[GitHub]
