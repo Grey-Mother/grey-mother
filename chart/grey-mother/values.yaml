@@ -33,11 +33,9 @@ forge:
 # Takes run requests from Kafka and starts the agent Jobs.
 forge-controller:
   fullnameOverride: forge-controller
-  # Where the controller reaches forge. It does not start without these two.
-  # Helm replaces a list as a whole: when you set extraEnv yourself, repeat these two entries.
-  extraEnv:
-    - { name: FORGE_API_URL, value: "http://forge:3000" }
-    - { name: FORGE_API_TIMEOUT_MS, value: "5000" }
+  # Where the controller reaches forge. Its chart refuses to install without it.
+  forgeApi:
+    url: http://forge:3000
 
 # The agent runs: the Job template the controller starts Jobs from, and the network policy of
 # the agent pods. It installs no running workload.
