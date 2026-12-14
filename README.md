@@ -216,6 +216,7 @@ together. Upgrade the factory by upgrading this chart, not the parts one by one.
 
 | grey-mother | forge | forge-controller | agent |
 |---|---|---|---|
+| 0.2.0 | 1.1.0 | 1.2.0 | 0.2.0 |
 | 0.1.0 | 1.1.0 | 1.1.0 | 0.2.0 |
 
 ## 🚧 What is not there yet
@@ -223,9 +224,10 @@ together. Upgrade the factory by upgrading this chart, not the parts one by one.
 The chart installs, forge and forge-controller start, and a ticket created in forge puts its
 run request on Kafka. From there on:
 
-- **forge-controller does not read the run requests yet.** Version 1.1.0 has the Kafka consumer,
-  but it is off (`forge-controller.runner.stationConsumerEnabled`) until the controller can
-  create the Job, so a request waits on the topic and no Job starts.
+- **forge-controller does not read the run requests by default.** Version 1.2.0 can read them
+  and create the Jobs, but its Kafka consumer is off unless you set
+  `forge-controller.runner.stationConsumerEnabled`. Until then a request waits on the topic and
+  no Job starts.
 - **forge-controller and the agent do not agree on the Job template yet.** The controller fills
   in a template in its own way, and the agent's template expects another.
 - **Deploy, monitor and revert are not built yet.** Forge already has a `deploy` station and gives
