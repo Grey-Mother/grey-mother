@@ -47,21 +47,22 @@ factory, with its parts already connected to each other.
 | Part | What it does | Repository |
 |---|---|---|
 | **forge** | The API. Owns the tickets and the stations each one passes through (plan, build, review, deploy), and stores them in Postgres. Asks for a run by publishing a message to Kafka. | [Grey-Mother/forge](https://github.com/Grey-Mother/forge) |
+| **forge-ui** | The web UI: a board of the tickets, where people create them, approve a plan and approve the code. It shows what forge serves and stores nothing of its own. | [Grey-Mother/forge-ui](https://github.com/Grey-Mother/forge-ui) |
 | **forge-controller** | Takes the run requests from Kafka and starts a Kubernetes Job for each one. | [Grey-Mother/forge-controller](https://github.com/Grey-Mother/forge-controller) |
 | **agent** | What runs inside the Job: one agent run (plan, build, review or deploy) with a short-lived GitHub token. It gets its input from forge and reports its result back to forge. | [Grey-Mother/agent](https://github.com/Grey-Mother/agent) |
 
 Each part has its own repository, its own releases and its own Helm chart. The chart here
-depends on those three charts and adds only what connects them.
+depends on those four charts and adds only what connects them.
 
 ## 🔁 How a ticket moves
 
 ```mermaid
 flowchart LR
-  dev([Developer]) -.-> ui[Forge-UI]
-  ui -.-> forge
-  dev --> forge
+  dev([Developer]) --> ui
   subgraph cluster [Your Kubernetes cluster]
+    ui[forge-ui]
     forge[Forge]
+    ui --> forge
     pg[(Postgres)]
     kafka{{Kafka}}
     ctl[forge-controller]
@@ -78,16 +79,18 @@ flowchart LR
   job --> llm[LLM gateway]
   gh -. webhooks .-> forge
   classDef future stroke-dasharray: 4 4
-  class ui,argo,unb future
+  class argo,unb future
 ```
 
 <sub>Dashed: planned, not built yet.</sub>
 
-1. A ticket is created in forge.
+1. A person creates a ticket in forge-ui, which sends it to forge.
 2. Forge publishes a run request for the ticket's next station to Kafka.
 3. forge-controller reads the request and starts a Job from the agent's Job template.
 4. The agent in that Job asks forge for its input, does the work, and reports the result to forge.
 5. Forge records the result and moves the ticket to its next station, which is step 2 again.
+
+Where a person has to approve, the ticket waits in forge-ui until someone moves it on.
 
 ## 🎚️ You choose how much it does alone
 
@@ -176,7 +179,15 @@ helm install grey-mother oci://ghcr.io/grey-mother/charts/grey-mother \
 ```
 
 Forge's database migrations run first, as a Job; the install stops if they fail. After that the
-chart's notes tell you how to check that forge and forge-controller started.
+chart's notes tell you how to check that forge, forge-ui and forge-controller started.
+
+Then open the UI:
+
+```bash
+kubectl -n grey-mother port-forward service/forge-ui 8080   # http://localhost:8080
+```
+
+In Settings, say who you are: without a name you can read, but not create or move a ticket.
 
 If your gateway is not LiteLLM in the namespace `litellm`, also set `agent.networkPolicy.llm`,
 so the agent pods may reach it.
@@ -203,36 +214,49 @@ agent:
 
 The settings of each part are described in its own values file:
 [forge](https://github.com/Grey-Mother/forge/blob/main/chart/forge/values.yaml),
+[forge-ui](https://github.com/Grey-Mother/forge-ui/blob/main/chart/forge-ui/values.yaml),
 [forge-controller](https://github.com/Grey-Mother/forge-controller/blob/main/chart/forge-controller/values.yaml),
 [agent](https://github.com/Grey-Mother/agent/blob/main/chart/agent/values.yaml).
 
 The chart names forge's Service `forge`, whatever you call the release, because the other parts
 are given that address. So one namespace holds one Grey-Mother.
 
+### Opening the UI outside the cluster
+
+Until you turn its Ingress on, the UI is reached only inside the cluster or with
+`kubectl port-forward`. The UI has no sign-in, and forge believes the name a request carries
+(`X-User-Id`): whoever reaches the UI can act as anyone. So turn the Ingress on
+(`forge-ui.ingress`) only when your ingress controller asks for a sign-in on every path of the
+host. The steps, with an example, are in
+[forge-ui's README](https://github.com/Grey-Mother/forge-ui#opening-the-ui-with-the-ingress).
+
+Forge's own NetworkPolicy (`forge.networkPolicy.enabled`) is off by default. When you turn it
+on, the chart already lets the forge-ui pods of the namespace through.
+
 ## 🔖 Versions
 
 A version of this chart names one version of each part, so it is a set of versions that belong
 together. Upgrade the factory by upgrading this chart, not the parts one by one.
 
-| grey-mother | forge | forge-controller | agent |
-|---|---|---|---|
-| 0.2.0 | 1.1.0 | 1.2.0 | 0.2.0 |
-| 0.1.0 | 1.1.0 | 1.1.0 | 0.2.0 |
+| grey-mother | forge | forge-ui | forge-controller | agent |
+|---|---|---|---|---|
+| 0.3.0 | 1.3.0 | 1.1.0 | 1.2.0 | 0.3.0 |
+| 0.2.0 | 1.1.0 | | 1.2.0 | 0.2.0 |
+| 0.1.0 | 1.1.0 | | 1.1.0 | 0.2.0 |
 
 ## 🚧 What is not there yet
 
-The chart installs, forge and forge-controller start, and a ticket created in forge puts its
-run request on Kafka. From there on:
+The chart installs, forge, forge-ui and forge-controller start, and a ticket created in the UI
+puts its run request on Kafka. From there on:
 
 - **forge-controller does not read the run requests by default.** Version 1.2.0 can read them
   and create the Jobs, but its Kafka consumer is off unless you set
   `forge-controller.runner.stationConsumerEnabled`. Until then a request waits on the topic and
   no Job starts.
-- **forge-controller and the agent do not agree on the Job template yet.** The controller fills
-  in a template in its own way, and the agent's template expects another.
 - **Deploy, monitor and revert are not built yet.** Forge already has a `deploy` station and gives
   every ticket a risk level from `R0` to `R3`, but nothing runs at that station yet.
-- **forge-ui**, the web interface, is not part of the chart yet.
+- **The UI has no sign-in.** Anyone who reaches it can act under any name. See
+  [Opening the UI outside the cluster](#opening-the-ui-outside-the-cluster).
 
 ## 📦 Releasing
 
