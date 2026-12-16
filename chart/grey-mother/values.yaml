@@ -1,7 +1,7 @@
 # Values for the grey-mother chart.
 #
-# The chart installs three components, each from its own chart: forge, forge-controller and
-# agent. This file holds only what connects them. Everything else is a setting of one component:
+# The chart installs four components, each from its own chart: forge, forge-ui, forge-controller
+# and agent. This file holds only what connects them. Everything else is a setting of one component:
 # put it under that component's name. For example, to give forge two replicas:
 #
 #   forge:
@@ -9,6 +9,7 @@
 #
 # All settings of a component are in its own values file:
 #   forge             https://github.com/Grey-Mother/forge/blob/main/chart/forge/values.yaml
+#   forge-ui          https://github.com/Grey-Mother/forge-ui/blob/main/chart/forge-ui/values.yaml
 #   forge-controller  https://github.com/Grey-Mother/forge-controller/blob/main/chart/forge-controller/values.yaml
 #   agent             https://github.com/Grey-Mother/agent/blob/main/chart/agent/values.yaml
 #
@@ -29,6 +30,22 @@ forge:
   # The Service is named "forge" whatever the release is called, because the other components
   # are given its address below. Change it and you must change those addresses too.
   fullnameOverride: forge
+  networkPolicy:
+    # Forge's NetworkPolicy is off by default. When you turn it on (forge.networkPolicy.enabled),
+    # this lets the forge-ui pods of this namespace in; without it the policy cuts the UI off.
+    ui:
+      podSelector:
+        matchLabels: { app.kubernetes.io/name: forge-ui }
+
+# The web UI. nginx serves the pages and passes the browser's /api requests to forge.
+# Nothing outside the cluster reaches it until you turn its Ingress on (forge-ui.ingress), and
+# the UI has no sign-in of its own: read the Ingress notes in its values file first.
+forge-ui:
+  # Named "forge-ui" whatever the release is called, as forge is named "forge".
+  fullnameOverride: forge-ui
+  # Where nginx sends /api. Its chart refuses to install without it.
+  forgeApi:
+    url: http://forge:3000
 
 # Takes run requests from Kafka and starts the agent Jobs.
 forge-controller:
