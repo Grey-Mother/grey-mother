@@ -1,21 +1,26 @@
-# Opens the pull request that takes a component's new release into the chart. Every hour it looks
-# for a newer version of forge, forge-ui, forge-controller and agent, so a release of one of them
-# needs nothing else: whoever made it, the pull request follows. To not wait for the hour, start
-# it by hand (Actions tab, "bump:components", Run workflow).
+# Opens the pull request that takes a component's new release into the chart. The release workflow
+# of forge, forge-ui, forge-controller and agent starts it once the component's chart is
+# published, so whoever makes the release, the pull request follows. It takes the newest version
+# of all four, whichever of them started it.
 #
-# It looks from here, instead of each component telling this repository, because that would need
-# a token that can write here in all four repositories.
+# Once a day it also runs by itself, for a release that could not start it. To start it by hand:
+# Actions tab, "bump:components", Run workflow.
 #
 # There is one pull request at a time, from the branch bump-components: a release that comes while
 # it is open is added to it. Close it without merging and those same versions are not proposed
-# again, unless you start this by hand.
+# again by the daily run.
 #
-# Needs the repository setting "Allow GitHub Actions to create and approve pull requests"
-# (Settings, Actions, General).
+# One-time setup:
+#   - in this repository, the setting "Allow GitHub Actions to create and approve pull requests"
+#     (Settings, Actions, General)
+#   - a GitHub App of the organization with the repository permission "Actions: write" and nothing
+#     else, installed on this repository only. The releases start this workflow with it.
+#   - its client ID and private key as the organization secrets BUMP_APP_CLIENT_ID and
+#     BUMP_APP_PRIVATE_KEY, for the four component repositories
 name: 'bump:components'
 on:
   schedule:
-    - cron: '17 * * * *'
+    - cron: '17 6 * * *'
   workflow_dispatch:
 
 permissions:
