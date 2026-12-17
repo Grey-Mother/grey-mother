@@ -1,0 +1,103 @@
+# Opens the pull request that takes a component's new release into the chart. Every hour it looks
+# for a newer version of forge, forge-ui, forge-controller and agent, so a release of one of them
+# needs nothing else: whoever made it, the pull request follows. To not wait for the hour, start
+# it by hand (Actions tab, "bump:components", Run workflow).
+#
+# It looks from here, instead of each component telling this repository, because that would need
+# a token that can write here in all four repositories.
+#
+# There is one pull request at a time, from the branch bump-components: a release that comes while
+# it is open is added to it. Close it without merging and those same versions are not proposed
+# again, unless you start this by hand.
+#
+# Needs the repository setting "Allow GitHub Actions to create and approve pull requests"
+# (Settings, Actions, General).
+name: 'bump:components'
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump-components
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Bump
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      # Starts CI on the branch, see the end of the last step.
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: azure/setup-helm@v5
+      - name: Open or update the pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: bump-components
+        run: |
+          # A pull request from a fork can have a branch of the same name: never take that one.
+          pr="$(gh pr list --head "$BRANCH" --state open --json number,isCrossRepository \
+            --jq 'map(select(.isCrossRepository | not))[0].number // empty')"
+          # Continue on the open pull request, so changes people made to it are kept.
+          if [ -n "$pr" ]; then git switch "$BRANCH"; else git switch -C "$BRANCH" origin/main; fi
+
+          scripts/bump-components.sh > "$RUNNER_TEMP/bumped"
+          if git diff --quiet; then
+            echo "Nothing newer to take."
+            exit 0
+          fi
+
+          chart=chart/grey-mother/Chart.yaml
+          versions="$(yq '[.dependencies[] | .name + " " + .version] | join(", ")' "$chart")"
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            closed="$(gh pr list --head "$BRANCH" --state closed --limit 100 --json body,mergedAt,isCrossRepository \
+              --jq 'map(select((.isCrossRepository | not) and .mergedAt == null))[].body')"
+            if grep -qF "<!-- $versions -->" <<< "$closed"; then
+              echo "A pull request with these versions was closed without merging: $versions"
+              exit 0
+            fi
+          fi
+
+          title="feat: $(awk '{ printf "%s%s %s", sep, $1, $3; sep = ", " }' "$RUNNER_TEMP/bumped"), chart $(yq .version "$chart")"
+          {
+            echo "New component releases for the chart:"
+            echo
+            while read -r name old new; do
+              echo "- **$name** $old → $new ([release notes](https://github.com/$GITHUB_REPOSITORY_OWNER/$name/releases/tag/v$new))"
+            done < "$RUNNER_TEMP/bumped"
+            echo
+            echo "Before merging, check the release notes for:"
+            echo "- [ ] new settings the chart has to connect in \`values.yaml\`"
+            echo "- [ ] README text that is no longer true, such as \"What is not there yet\""
+            echo "- [ ] a breaking change, which needs more than a minor version of this chart"
+            echo
+            echo "After merging, an admin starts **release:tag** to publish the chart."
+            echo
+            echo "<!-- $versions -->"
+          } > "$RUNNER_TEMP/body.md"
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qam "$title"
+          if [ -n "$pr" ]; then
+            git push origin "$BRANCH"
+            gh pr edit "$pr" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            # What is left on the branch, if anything, is from a pull request that is done.
+            git push --force origin "$BRANCH"
+            gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
+          # GitHub starts no workflow for a push or a pull request made with this token, except
+          # when it is started by name. The result shows on the pull request.
+          gh workflow run ci.yml --ref "$BRANCH"

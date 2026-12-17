@@ -3,6 +3,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # bump-components.yml starts it on its branch.
+  workflow_dispatch:
 
 permissions:
   contents: read
