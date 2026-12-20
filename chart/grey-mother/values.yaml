@@ -46,6 +46,8 @@ forge-ui:
   # Where nginx sends /api. Its chart refuses to install without it.
   forgeApi:
     url: http://forge:3000
+  # Set yours: the name after "Grey Mother_" on the logo, e.g. companyName: acme.
+  # Empty shows "forge".
 
 # Takes run requests from Kafka and starts the agent Jobs.
 forge-controller:

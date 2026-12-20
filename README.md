@@ -169,6 +169,10 @@ agent:
   llm:
     baseUrl: http://litellm.litellm.svc:4000/v1
     defaultModel: claude-opus-5-5
+
+# Shown after "Grey Mother_" on the UI's logo. Without it the logo reads "Grey Mother_forge".
+forge-ui:
+  companyName: acme
 ```
 
 Then install the chart:
