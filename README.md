@@ -169,6 +169,10 @@ agent:
   llm:
     baseUrl: http://litellm.litellm.svc:4000/v1
     defaultModel: claude-opus-5-5
+
+# Shown after "Grey Mother_" on the UI's logo. Without it the logo reads "Grey Mother_forge".
+forge-ui:
+  companyName: acme
 ```
 
 Then install the chart:
@@ -240,6 +244,7 @@ together. Upgrade the factory by upgrading this chart, not the parts one by one.
 
 | grey-mother | forge | forge-ui | forge-controller | agent |
 |---|---|---|---|---|
+| 0.5.0 | 1.4.0 | 1.3.0 | 1.2.1 | 0.3.1 |
 | 0.4.0 | 1.3.0 | 1.2.0 | 1.2.0 | 0.3.0 |
 | 0.3.0 | 1.3.0 | 1.1.0 | 1.2.0 | 0.3.0 |
 | 0.2.0 | 1.1.0 | | 1.2.0 | 0.2.0 |
