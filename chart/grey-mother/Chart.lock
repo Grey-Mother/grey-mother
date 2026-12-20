@@ -4,12 +4,12 @@ dependencies:
   version: 1.3.0
 - name: forge-ui
   repository: oci://ghcr.io/grey-mother/charts
-  version: 1.1.0
+  version: 1.2.0
 - name: forge-controller
   repository: oci://ghcr.io/grey-mother/charts
   version: 1.2.0
 - name: agent
   repository: oci://ghcr.io/grey-mother/charts
   version: 0.3.0
-digest: sha256:dc0cd99e511d409b999c29c66e137634d50c95d27cf5f3d03302b9dda46f8107
-generated: "2026-12-16T15:58:49.069234+02:00"
+digest: sha256:a6c8463c1d7eff11ac94fd9637130f2fd0c006c31f9f396a04d6b6bb0b426f6a
+generated: "2026-12-20T09:30:02.456096743Z"
