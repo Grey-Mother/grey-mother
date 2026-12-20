@@ -263,10 +263,12 @@ puts its run request on Kafka. From there on:
 For maintainers. A release of this chart is a set of component versions that were tested
 together.
 
-1. In a pull request, raise the component versions in
-   [chart/grey-mother/Chart.yaml](chart/grey-mother/Chart.yaml) and the chart's own `version`,
-   run `helm dependency update chart/grey-mother` and commit the changed `Chart.lock`, and add
-   the row to the [Versions](#-versions) table. CI checks that the three agree.
+1. A release of forge, forge-ui, forge-controller or agent starts the **bump:components**
+   workflow here, which opens a pull request. It raises the component's version and the chart's
+   own in [chart/grey-mother/Chart.yaml](chart/grey-mother/Chart.yaml), updates `Chart.lock`, and
+   adds the row to the [Versions](#-versions) table. Check it against the release notes it links,
+   and merge it. If it is missing, start the workflow from the Actions tab, or run
+   `scripts/bump-components.sh` and open it yourself. CI checks that the three agree.
 2. After the merge, an admin starts the **release:tag** workflow from the Actions tab. It
    publishes the chart with the version in `Chart.yaml`, then creates the tag and the GitHub
    release. A version that is already released is refused.
