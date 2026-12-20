@@ -133,7 +133,9 @@ The chart installs none of these. Set them up before you install it.
   [LiteLLM](https://github.com/BerriAI/litellm). Create a virtual key with a budget for the
   agents; do not give them a provider key.
 - **A GitHub App** installed on the repositories the agents may work on. The steps are in the
-  [agent's README](https://github.com/Grey-Mother/agent#1-create-a-github-app).
+  [agent's README](https://github.com/Grey-Mother/agent#1-create-a-github-app). When a ruleset
+  on your main branch requires a review, also
+  [let the App merge](#letting-the-github-app-merge).
 
 Everything installs into one namespace. Create it, and the three Secrets the parts read:
 
@@ -154,6 +156,47 @@ kubectl -n grey-mother create secret generic github-app \
 kubectl -n grey-mother create secret generic litellm-agent-key \
   --from-literal=LLM_API_KEY=sk-...
 ```
+
+### Letting the GitHub App merge
+
+Forge merges a ticket's pull requests itself, as the GitHub App: when a person approves the
+code review in the UI, or when the review agent approves an `R0` ticket. That approval lives in
+forge, and GitHub never sees it. So when a ruleset on your main branch requires an approving
+review, the merge fails and the ticket waits at a new code review with this error:
+
+```
+Repository rule violations found: At least 1 approving review is required by reviewers with write access.
+```
+
+The App cannot approve these pull requests, because it opened them and GitHub lets nobody
+approve their own. Let it pass the rule instead. An admin does this once, for every repository
+the agents may change:
+
+1. Open the ruleset that requires the review: repository (or organization) Settings → Rules →
+   Rulesets.
+2. Under **Bypass list**, add your GitHub App and set it to **For pull requests only**. The App
+   can then merge a pull request without a review, and still cannot push to the branch.
+3. Keep required status checks in a ruleset of their own, without the App on its bypass list.
+   A bypass covers every rule of its ruleset, so this is what makes forge's merge wait for
+   green checks.
+4. For a ticket whose merge already failed, approve its code review in the UI again. Forge
+   merges the pull requests that are not merged yet.
+
+With classic branch protection the same setting is **Allow specified actors to bypass required
+pull requests**.
+
+Know what this changes:
+
+- **The approval in the UI is the review.** GitHub shows a merge by the App and no approving
+  review; who approved is in forge, on the ticket.
+- **An agent could merge its own pull request.** The agents' tokens come from the same App, so
+  the bypass covers them too. What keeps a code agent from merging is then its instructions
+  and its permission rules, not GitHub.
+- **Whoever reaches forge can merge.** Forge believes the name a request carries. See
+  [Opening the UI outside the cluster](#opening-the-ui-outside-the-cluster).
+
+Without the bypass a person approves each pull request on GitHub first, and then the code
+review in the UI.
 
 ## 🚀 Install
 
