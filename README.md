@@ -167,9 +167,9 @@ kubectl -n grey-mother create secret generic litellm-agent-key \
 
 People sign in with their work Google account, and only those you invited get in.
 
-> **Sign-in comes with the first version after 0.5.0.** Version 0.5.0 and older ignore
-> `forge.auth` and let anyone who reaches the UI act as anyone: do not open them outside the
-> cluster without a sign-in of your own in front.
+> **Sign-in comes with version 0.6.0.** Version 0.5.0 and older ignore `forge.auth` and let
+> anyone who reaches the UI act as anyone: do not open them outside the cluster without a sign-in
+> of your own in front.
 
 You set it up once:
 
