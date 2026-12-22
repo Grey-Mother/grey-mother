@@ -18,6 +18,7 @@
 #   - a Postgres database for forge, and the Secret forge-postgres with its connection string
 #   - an LLM gateway (LiteLLM), and the Secret litellm-agent-key with a key for the agents
 #   - a GitHub App, and the Secret github-app with its ID, organization and private key
+#   - a Google OAuth client people sign in with, and the Secret forge-auth with its secret
 
 # Settings every component reads. A component's own value wins when both are set.
 global:
@@ -30,6 +31,16 @@ forge:
   # The Service is named "forge" whatever the release is called, because the other components
   # are given its address below. Change it and you must change those addresses too.
   fullnameOverride: forge
+  # How people sign in, set once here for the API and the UI. The README has the steps.
+  auth:
+    # Required. The address people open the UI at, without a path: https://<host>, the host of
+    # forge-ui.ingress, or http://localhost:8080 for a port-forward.
+    publicUrl: ''
+    # Required. The ID of your OAuth client. Its secret is in the Secret forge-auth, key
+    # client-secret.
+    clientId: ''
+    # Required. The work emails of the first admins. They invite everyone else on the People page.
+    adminEmails: []
   networkPolicy:
     # Forge's NetworkPolicy is off by default. When you turn it on (forge.networkPolicy.enabled),
     # this lets the forge-ui pods of this namespace in; without it the policy cuts the UI off.
@@ -38,8 +49,8 @@ forge:
         matchLabels: { app.kubernetes.io/name: forge-ui }
 
 # The web UI. nginx serves the pages and passes the browser's /api requests to forge.
-# Nothing outside the cluster reaches it until you turn its Ingress on (forge-ui.ingress), and
-# the UI has no sign-in of its own: read the Ingress notes in its values file first.
+# Nothing outside the cluster reaches it until you turn its Ingress on (forge-ui.ingress). Its
+# host is then forge.auth.publicUrl, over https.
 forge-ui:
   # Named "forge-ui" whatever the release is called, as forge is named "forge".
   fullnameOverride: forge-ui
