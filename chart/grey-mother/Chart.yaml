@@ -15,7 +15,7 @@ keywords: [grey-mother, ai, agents, coding-agent, software-factory]
 # oci://ghcr.io/grey-mother/charts. Raise a version here to take a component's new release.
 dependencies:
   - name: forge
-    version: 1.4.0
+    version: 1.5.0
     repository: oci://ghcr.io/grey-mother/charts
   - name: forge-ui
     version: 1.3.0
