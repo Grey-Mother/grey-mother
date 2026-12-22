@@ -20,12 +20,18 @@ github-app, litellm-agent-key), the Kafka topic, or a Kafka broker address that 
 The UI, from your machine:
   kubectl -n {{ .Release.Namespace }} port-forward service/{{ index .Values "forge-ui" "fullnameOverride" }} {{ index .Values "forge-ui" "service" "port" }}
 
-People sign in at {{ .Values.forge.auth.publicUrl }}, and only at that address. The Google client's
-redirect URI must be {{ .Values.forge.auth.publicUrl }}/api/v1/auth/callback
+{{- $publicUrl := trimSuffix "/" .Values.forge.auth.publicUrl }}
+
+People sign in at {{ $publicUrl }}, and only at that address. The Google client's
+redirect URI must be {{ $publicUrl }}/api/v1/auth/callback
 The admins of forge.auth.adminEmails get in first, and invite the others on the People page.
 {{- if index .Values "forge-ui" "ingress" "enabled" }}
+{{- $ingressUrl := printf "https://%s" (index .Values "forge-ui" "ingress" "host") }}
+{{- if ne $publicUrl $ingressUrl }}
 
-The UI is also at http{{ if index .Values "forge-ui" "ingress" "tls" }}s{{ end }}://{{ index .Values "forge-ui" "ingress" "host" }}
+WARNING: the Ingress opens the UI at {{ $ingressUrl }}, but forge.auth.publicUrl is
+{{ $publicUrl }}. Nobody can sign in at the Ingress until they are the same.
+{{- end }}
 {{- end }}
 
 The API, from your machine:

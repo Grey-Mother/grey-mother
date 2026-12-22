@@ -136,7 +136,6 @@ The chart installs none of these. Set them up before you install it.
   [agent's README](https://github.com/Grey-Mother/agent#1-create-a-github-app). When a ruleset
   on your main branch requires a review, also
   [let the App merge](#letting-the-github-app-merge).
-
 - **A Google OAuth client**, which people sign in with. The steps are
   [below](#setting-up-sign-in).
 
@@ -166,8 +165,13 @@ kubectl -n grey-mother create secret generic litellm-agent-key \
 
 ### Setting up sign-in
 
-People sign in with their work Google account, and only those you invited get in. You set it up
-once:
+People sign in with their work Google account, and only those you invited get in.
+
+> **Sign-in comes with the first version after 0.5.0.** Version 0.5.0 and older ignore
+> `forge.auth` and let anyone who reaches the UI act as anyone: do not open them outside the
+> cluster without a sign-in of your own in front.
+
+You set it up once:
 
 1. In the [Google Cloud console](https://console.cloud.google.com/auth/overview), in a project of
    your company's organization, set up the consent screen with the audience **Internal**, so only
@@ -237,7 +241,7 @@ global:
 # Who can sign in, and where. See "Setting up sign-in".
 forge:
   auth:
-    publicUrl: https://grey-mother.example.com   # http://localhost:8080 to try it with a port-forward
+    publicUrl: https://grey-mother.example.com
     clientId: 1234567890-abc.apps.googleusercontent.com
     adminEmails: [you@example.com]
 
@@ -249,7 +253,23 @@ agent:
 # Shown after "Grey Mother_" on the UI's logo. Without it the logo reads "Grey Mother_forge".
 forge-ui:
   companyName: acme
+  # Opens the UI at publicUrl. The annotations are ingress-nginx's; see "Opening the UI outside
+  # the cluster" for what another ingress controller must do.
+  ingress:
+    enabled: true
+    host: grey-mother.example.com
+    className: nginx
+    tls:
+      - hosts: [grey-mother.example.com]
+        secretName: grey-mother-tls
+    annotations:
+      nginx.ingress.kubernetes.io/proxy-body-size: 10m
+      nginx.ingress.kubernetes.io/proxy-read-timeout: '130'
 ```
+
+To try it without an Ingress, leave `forge-ui.ingress` out, set `publicUrl` to
+`http://localhost:8080` and give the Google client the redirect URI
+`http://localhost:8080/api/v1/auth/callback`.
 
 Then install the chart:
 
@@ -261,8 +281,8 @@ helm install grey-mother oci://ghcr.io/grey-mother/charts/grey-mother \
 Forge's database migrations run first, as a Job; the install stops if they fail. After that the
 chart's notes tell you how to check that forge, forge-ui and forge-controller started.
 
-Then open the UI at the address you set as `publicUrl`, and sign in as one of the admins. With
-`http://localhost:8080`, forward the port first:
+Then open the UI at the address you set as `publicUrl`, and sign in as one of the admins. Without
+an Ingress, forward the port first:
 
 ```bash
 kubectl -n grey-mother port-forward service/forge-ui 8080
@@ -304,10 +324,11 @@ are given that address. So one namespace holds one Grey-Mother.
 ### Opening the UI outside the cluster
 
 Until you turn its Ingress on, the UI is reached only inside the cluster or with
-`kubectl port-forward`. Turn the Ingress on (`forge-ui.ingress`) with TLS, and set
-`forge.auth.publicUrl` to its address: people can sign in only there. The steps, with an example,
-are in
-[forge-ui's README](https://github.com/Grey-Mother/forge-ui#opening-the-ui-with-the-ingress).
+`kubectl port-forward`. Turn the Ingress on (`forge-ui.ingress`, as in [Install](#-install)) with
+TLS, and set `forge.auth.publicUrl` to its address: people can sign in only there. Do this only
+with a version that [has sign-in](#setting-up-sign-in). What your ingress controller must do is in
+[forge-ui's README](https://github.com/Grey-Mother/forge-ui#opening-the-ui-with-the-ingress); in
+this chart its settings go under `forge-ui:`.
 
 Forge's own NetworkPolicy (`forge.networkPolicy.enabled`) is off by default. Turn it on: the
 agents' routes ask for no sign-in, so only the network keeps other pods away from them. The
@@ -317,6 +338,17 @@ chart already lets the forge-ui pods of the namespace through.
 
 A version of this chart names one version of each part, so it is a set of versions that belong
 together. Upgrade the factory by upgrading this chart, not the parts one by one.
+
+**Upgrading from 0.5.0 or older** turns sign-in on. Before `helm upgrade`:
+
+1. Create the Google client and the Secret `forge-auth`, as in
+   [Setting up sign-in](#setting-up-sign-in). Without the Secret the new forge does not start,
+   while the new UI already needs it.
+2. Add `forge.auth.publicUrl`, `forge.auth.clientId` and `forge.auth.adminEmails` to your values
+   file. Without them Helm stops and names the missing one as `auth.…`.
+
+After it, the admins sign in and invite everyone who used the UI before. Older tickets keep the
+name that was typed then.
 
 | grey-mother | forge | forge-ui | forge-controller | agent |
 |---|---|---|---|---|
