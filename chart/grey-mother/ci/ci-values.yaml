@@ -2,6 +2,11 @@
 global:
   kafka:
     brokers: [kafka.kafka.svc:9092]
+forge:
+  auth:
+    publicUrl: https://grey-mother.example.com
+    clientId: ci-client
+    adminEmails: [maya@example.com]
 agent:
   llm:
     defaultModel: test-model
