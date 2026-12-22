@@ -74,12 +74,12 @@ flowchart LR
     job -- input · result --> forge
   end
   job -- branches · PRs --> gh[GitHub]
-  job -. context .-> unb[Unblocked]
+  job -- context --> mcp["MCP servers<br/>your organization's context"]
   job -. deploy · monitor · revert .-> argo[ArgoCD]
   job --> llm[LLM gateway]
   gh -. webhooks .-> forge
   classDef future stroke-dasharray: 4 4
-  class argo,unb future
+  class argo future
 ```
 
 <sub>Dashed: planned, not built yet.</sub>
