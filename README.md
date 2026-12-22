@@ -287,6 +287,7 @@ together. Upgrade the factory by upgrading this chart, not the parts one by one.
 
 | grey-mother | forge | forge-ui | forge-controller | agent |
 |---|---|---|---|---|
+| 0.6.0 | 1.4.0 | 1.3.0 | 1.2.1 | 0.4.0 |
 | 0.5.0 | 1.4.0 | 1.3.0 | 1.2.1 | 0.3.1 |
 | 0.4.0 | 1.3.0 | 1.2.0 | 1.2.0 | 0.3.0 |
 | 0.3.0 | 1.3.0 | 1.1.0 | 1.2.0 | 0.3.0 |
