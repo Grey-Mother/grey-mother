@@ -17,7 +17,8 @@
 #   - Kafka, with the topic forge publishes to (forge.kafka.stationRequestedTopic)
 #   - a Postgres database for forge, and the Secret forge-postgres with its connection string
 #   - an LLM gateway (LiteLLM), and the Secret litellm-agent-key with a key for the agents
-#   - a GitHub App, and the Secret github-app with its ID, organization and private key
+#   - a GitHub App, and the Secret github-app with its ID, organization and private key. With
+#     several organizations, an App and a Secret for each (global.github.organizations)
 #   - a Google OAuth client people sign in with, and the Secret forge-auth with its secret
 
 # Settings every component reads. A component's own value wins when both are set.
@@ -25,6 +26,13 @@ global:
   kafka:
     # Required. Broker addresses as host:port, for example [kafka.kafka.svc:9092].
     brokers: []
+  github:
+    # Only to work in several GitHub organizations, each with its own GitHub App: their logins in
+    # lower case, for example [acme, acme-labs]. Each App is then in a Secret of its own,
+    # github-app-<login>, which must exist before you install. Forge and the agents both read this
+    # list. With several, also set forge.github.defaultOrganization.
+    # Empty: the one organization of the Secret github-app.
+    organizations: []
 
 # The API. Owns the tickets, stores them in Postgres and publishes run requests to Kafka.
 forge:
@@ -41,6 +49,20 @@ forge:
     clientId: ''
     # Required. The work emails of the first admins. They invite everyone else on the People page.
     adminEmails: []
+  github:
+    # Required with several global.github.organizations: the one of a ticket that names none. On an
+    # upgrade it must be the one your tickets already belong to. Forge writes it on every ticket
+    # that has none, and only SQL can undo that.
+    defaultOrganization: ''
+  # Lets people add their own Claude plan, which then pays for the runs of the tickets they create.
+  # Off without a name. Turn networkPolicy.enabled below on first: the agent pods get a person's
+  # token from a route that asks for no sign-in.
+  aiCredentials:
+    keySecret:
+      # The Secret with the key that encrypts the saved tokens, for example forge-ai-credentials.
+      # The README has the command that creates it.
+      name: ''
+      key: ai-credentials-key
   networkPolicy:
     # Forge's NetworkPolicy is off by default. When you turn it on (forge.networkPolicy.enabled),
     # this lets the forge-ui pods of this namespace in; without it the policy cuts the UI off.
@@ -66,6 +88,13 @@ forge-controller:
   # Where the controller reaches forge. Its chart refuses to install without it.
   forgeApi:
     url: http://forge:3000
+  runner:
+    # Read the run requests and start a Job for each. The controller's own chart has it off. Set it
+    # to false to install without running agents: tickets then wait at their first run.
+    stationConsumerEnabled: true
+    # Ask forge whether the month's budget allows a run before starting it. Without it
+    # forge.budget.monthlyUsd holds nothing back. With no limit set, every run is allowed.
+    budgetCheckEnabled: true
 
 # The agent runs: the Job template the controller starts Jobs from, and the network policy of
 # the agent pods. It installs no running workload.

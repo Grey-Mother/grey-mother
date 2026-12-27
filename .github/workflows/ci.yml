@@ -36,6 +36,20 @@ jobs:
           helm template grey-mother chart/grey-mother --namespace grey-mother -f chart/grey-mother/ci/ci-values.yaml \
             --set forge.networkPolicy.enabled=true --show-only charts/forge/templates/networkpolicy.yaml > policy.yaml
           grep -q 'app.kubernetes.io/name: forge-ui' policy.yaml || { echo "::error::Forge's NetworkPolicy has no rule for the forge-ui pods"; exit 1; }
+      # Off in the controller's own chart, so a renamed setting there would turn it off unnoticed.
+      - name: The controller starts runs and asks for the budget
+        run: |
+          for name in RUNNER_STATION_CONSUMER_ENABLED RUNNER_BUDGET_CHECK_ENABLED; do
+            grep -qF "name: $name, value: \"true\"" rendered.yaml || { echo "::error::$name is not true in the rendered chart"; exit 1; }
+          done
+      # Forge mounts the Secret of each organization's GitHub App; a run mounts that of its own.
+      - name: Several GitHub organizations reach forge and the agents
+        run: |
+          helm template grey-mother chart/grey-mother --namespace grey-mother -f chart/grey-mother/ci/ci-values.yaml \
+            --set 'global.github.organizations={acme,acme-labs}' --set forge.github.defaultOrganization=acme > organizations.yaml
+          for text in 'secretName: github-app-acme$' 'secretName: github-app-acme-labs$' 'secretName: github-app-__GITHUB_ORG__,' 'name: GITHUB_ORG, value: "acme"'; do
+            grep -q "$text" organizations.yaml || { echo "::error::Not in the chart rendered with two organizations: $text"; exit 1; }
+          done
       - name: The README names the versions in Chart.yaml
         run: |
           version() { awk -v name="$1" '$1 == "-" && $2 == "name:" { found = ($3 == name) } found && $1 == "version:" { print $2; exit }' chart/grey-mother/Chart.yaml; }

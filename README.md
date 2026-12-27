@@ -28,8 +28,8 @@ your own GitHub App.
 This repository is where you start. It holds the one Helm chart that installs the whole
 factory, with its parts already connected to each other.
 
-> **Status: early.** The parts are being built and connected, and the factory does not yet run
-> a ticket from start to finish. See [What is not there yet](#-what-is-not-there-yet).
+> **Status: early.** The factory takes a ticket from its plan to merged pull requests. It does not
+> deploy the change yet. See [What is not there yet](#-what-is-not-there-yet).
 
 ## ✨ Why Grey-Mother
 
@@ -90,7 +90,12 @@ flowchart LR
 4. The agent in that Job asks forge for its input, does the work, and reports the result to forge.
 5. Forge records the result and moves the ticket to its next station, which is step 2 again.
 
-Where a person has to approve, the ticket waits in forge-ui until someone moves it on.
+Where a person has to approve, the ticket waits in forge-ui until someone moves it on. The code can
+also be approved on GitHub: see [Approving on GitHub](#approving-on-github).
+
+After a build, forge waits for the checks (CI) of its pull requests before it asks for the review.
+When one fails, the agent gets two more runs to fix it, and then a person decides
+(`forge.checks.maxRounds`).
 
 ## 🎚️ You choose how much it does alone
 
@@ -119,6 +124,9 @@ flowchart LR
 | `R1` | ✅ | | 👤 |
 | `R2`, `R3` | ✅ | 👤 | 👤 |
 
+An `R0` ticket also waits for a person when its pull requests have no checks, or when their checks
+still fail after the agent tried to fix them.
+
 ## 📋 What you need first
 
 The chart installs none of these. Set them up before you install it.
@@ -133,9 +141,18 @@ The chart installs none of these. Set them up before you install it.
   [LiteLLM](https://github.com/BerriAI/litellm). Create a virtual key with a budget for the
   agents; do not give them a provider key.
 - **A GitHub App** installed on the repositories the agents may work on. The steps are in the
-  [agent's README](https://github.com/Grey-Mother/agent#1-create-a-github-app). When a ruleset
-  on your main branch requires a review, also
-  [let the App merge](#letting-the-github-app-merge).
+  [agent's README](https://github.com/Grey-Mother/agent#1-create-a-github-app). It needs these
+  repository permissions:
+
+  | Permission | Access |
+  |---|---|
+  | Contents, Pull requests, Issues | Read and write |
+  | Checks, Commit statuses, Actions | Read-only |
+  | Workflows | Read and write, only if agents may change `.github/workflows/` |
+
+  When a ruleset on your main branch requires a review, also
+  [let the App merge](#letting-the-github-app-merge). To work in more than one GitHub
+  organization, see [Several GitHub organizations](#several-github-organizations).
 - **A Google OAuth client**, which people sign in with. The steps are
   [below](#setting-up-sign-in).
 
@@ -190,9 +207,10 @@ Another OpenID Connect provider works too: set `forge.auth.issuerUrl`.
 ### Letting the GitHub App merge
 
 Forge merges a ticket's pull requests itself, as the GitHub App: when a person approves the
-code review in the UI, or when the review agent approves an `R0` ticket. That approval lives in
-forge, and GitHub never sees it. So when a ruleset on your main branch requires an approving
-review, the merge fails and the ticket waits at a new code review with this error:
+code review, in the UI or [on GitHub](#approving-on-github), or when the review agent approves an
+`R0` ticket. GitHub never sees an approval given in the UI or by the agent. So when a ruleset on
+your main branch requires an approving review, that merge fails and the ticket waits at a new code
+review with this error:
 
 ```
 Repository rule violations found: At least 1 approving review is required by reviewers with write access.
@@ -207,8 +225,9 @@ the agents may change:
 2. Under **Bypass list**, add your GitHub App and set it to **For pull requests only**. The App
    can then merge a pull request without a review, and still cannot push to the branch.
 3. Keep required status checks in a ruleset of their own, without the App on its bypass list.
-   A bypass covers every rule of its ruleset, so this is what makes forge's merge wait for
-   green checks.
+   Forge itself merges nothing while a check fails or still runs, required or not. But a bypass
+   covers every rule of its ruleset, and the agents' tokens come from the same App: this is what
+   makes GitHub refuse a merge an agent tries on failed checks.
 4. For a ticket whose merge already failed, approve its code review in the UI again. Forge
    merges the pull requests that are not merged yet.
 
@@ -217,7 +236,7 @@ pull requests**.
 
 Know what this changes:
 
-- **The approval in the UI is the review.** GitHub shows a merge by the App and no approving
+- **An approval in the UI is the review.** GitHub then shows a merge by the App and no approving
   review; who approved is in forge, on the ticket.
 - **An agent could merge its own pull request.** The agents' tokens come from the same App, so
   the bypass covers them too. What keeps a code agent from merging is then its instructions
@@ -225,8 +244,20 @@ Know what this changes:
 - **Approvers can merge.** Anyone you give the role approver or admin can approve a code review,
   and that merges.
 
-Without the bypass a person approves each pull request on GitHub first, and then the code
-review in the UI.
+Without the bypass, approve the pull requests on GitHub instead of in the UI. An `R0` ticket then
+waits for a person too.
+
+### Approving on GitHub
+
+While a ticket waits for its code review, forge reads the reviews of its pull requests about once a
+minute. It needs no webhook.
+
+- **Approve** the last commit of every pull request, and forge merges them once their checks pass.
+- **Request changes** on one, and the agent gets a run to make them.
+- **Merge** them yourself, and the ticket is done.
+
+**This needs no account in forge.** Anyone who can push to a repository can approve a ticket's merge
+into it, whatever their role in forge. So give push access only to people who may approve.
 
 ## 🚀 Install
 
@@ -293,8 +324,8 @@ so the agent pods may reach it.
 
 ## ⚙️ Configure
 
-The chart's own values are few: the Kafka brokers, the sign-in, and the addresses that connect
-the parts.
+The chart's own values are few: the Kafka brokers, the sign-in, the GitHub organizations, Claude
+plans, and what connects the parts.
 They are in [chart/grey-mother/values.yaml](chart/grey-mother/values.yaml).
 
 Everything else is a setting of one part. Put it under that part's name in your values file:
@@ -321,6 +352,92 @@ The settings of each part are described in its own values file:
 The chart names forge's Service `forge`, whatever you call the release, because the other parts
 are given that address. So one namespace holds one Grey-Mother.
 
+### Several GitHub organizations
+
+One install can work in several GitHub organizations, each with its own GitHub App. A ticket belongs
+to one of them, and its runs get only that organization's App. With one organization, skip this.
+
+1. Create a GitHub App in each organization, with the permissions [above](#-what-you-need-first),
+   and a Secret for each, named `github-app-<login>` with the login in lower case. They take the
+   place of the Secret `github-app`, and forge does not start while one is missing:
+
+   ```bash
+   kubectl -n grey-mother create secret generic github-app-acme \
+     --from-literal=app-id=123456 \
+     --from-literal=org=acme \
+     --from-file=private-key.pem=./acme-app.private-key.pem
+   ```
+
+2. List the organizations, and name the one of a ticket that names none:
+
+   ```yaml
+   global:
+     github:
+       organizations: [acme, acme-labs]
+
+   forge:
+     github:
+       defaultOrganization: acme
+   ```
+
+   When you add organizations to an install that has tickets, the default must be the one those
+   tickets already belong to. Forge writes it on every ticket that has none, and only SQL can undo
+   that.
+
+Docs, skills and MCP servers of one organization go under `agent.organizations`: see the
+[agent's README](https://github.com/Grey-Mother/agent#several-github-organizations).
+
+### Spending limits
+
+Both are in US dollars, and off until you set them:
+
+```yaml
+forge:
+  budget:
+    monthlyUsd: 500
+    ticketCapUsd: 20
+```
+
+- **`monthlyUsd`**: once the month's runs have cost this much, new runs wait until the next month
+  (UTC) or a higher limit.
+- **`ticketCapUsd`**: once a ticket has cost this much, it waits in the UI for an approver, who
+  gives it one more such amount or rejects it.
+
+A run's cost is known only when it ends, so both can be passed by the runs already going. Keep a
+budget on the gateway key too.
+
+### People's own Claude plans
+
+People can save the token of their own Claude plan on the UI's Settings page. The runs of the
+tickets they create then use that plan in place of the LLM gateway, and count towards no spending
+limit. It is off until you give forge a key to encrypt the tokens with:
+
+```bash
+kubectl -n grey-mother create secret generic forge-ai-credentials \
+  --from-literal=ai-credentials-key="$(openssl rand -hex 32)"
+```
+
+```yaml
+forge:
+  aiCredentials:
+    keySecret:
+      name: forge-ai-credentials
+  networkPolicy:
+    enabled: true
+```
+
+- **Turn the NetworkPolicy on with it**, as above: an agent pod gets the token from a route that asks
+  for no sign-in.
+- **Keep the key.** With another one, everyone has to save their token again.
+- **Know the risk.** A command the model runs can still find the token of its run's plan: see the
+  agent's [security notes](https://github.com/Grey-Mother/agent/blob/main/docs/security.md).
+
+### Working from an AI client
+
+Claude Code, Cursor and other MCP clients can read the board, create tickets and decide gates. Each
+person creates a personal token on the UI's Settings page, which also shows the setup for their
+client. The address is `publicUrl` followed by `/mcp`, and needs no setting of its own.
+
 ### Opening the UI outside the cluster
 
 Until you turn its Ingress on, the UI is reached only inside the cluster or with
@@ -339,7 +456,38 @@ chart already lets the forge-ui pods of the namespace through.
 A version of this chart names one version of each part, so it is a set of versions that belong
 together. Upgrade the factory by upgrading this chart, not the parts one by one.
 
-**Upgrading from 0.5.0 or older** turns sign-in on. Before `helm upgrade`:
+**Upgrading from 0.6.0 or older** needs more of the GitHub App, and starts agents. Before
+`helm upgrade`:
+
+1. Give your GitHub App the repository permissions **Checks**, **Commit statuses** and **Actions**,
+   each Read-only, and accept them on the App's installation. Without them every build run fails,
+   because GitHub refuses a token that asks for a permission the App lacks, and forge cannot read
+   the checks of a pull request.
+2. forge-controller now starts agent Jobs by default, which spend money on your gateway. Check that
+   the Secret `litellm-agent-key` holds a key with a budget. To upgrade without running agents, set
+   `forge-controller.runner.stationConsumerEnabled` to `false`.
+3. If agents already run, wait until no agent Job is active.
+4. Empty forge's database. **This deletes every ticket, run and person in it.** The new forge cannot
+   upgrade a database of 0.6.0 or older: its migration Job fails and Helm stops. Stop forge first,
+   and then run this on forge's database as its owner or a superuser, with the user of
+   `DATABASE_URL` as `<app_user>`:
+
+   ```bash
+   kubectl -n grey-mother scale deployment/forge deployment/forge-controller --replicas=0
+   ```
+
+   ```sql
+   DROP SCHEMA public CASCADE;
+   CREATE SCHEMA public AUTHORIZATION <app_user>;
+   DROP SCHEMA IF EXISTS drizzle CASCADE;
+   ```
+
+   To keep the data, upgrade the database to forge 1.7.0 first, with the
+   [steps in its README](https://github.com/Grey-Mother/forge/blob/v1.7.0/README.md#database-and-migrations).
+
+After it, check that forge and forge-controller are back at their replicas.
+
+**Upgrading from 0.5.0 or older** also turns sign-in on. Before `helm upgrade`:
 
 1. Create the Google client and the Secret `forge-auth`, as in
    [Setting up sign-in](#setting-up-sign-in). Without the Secret the new forge does not start,
@@ -347,11 +495,11 @@ together. Upgrade the factory by upgrading this chart, not the parts one by one.
 2. Add `forge.auth.publicUrl`, `forge.auth.clientId` and `forge.auth.adminEmails` to your values
    file. Without them Helm stops and names the missing one as `auth.…`.
 
-After it, the admins sign in and invite everyone who used the UI before. Older tickets keep the
-name that was typed then.
+After it, the admins sign in and invite everyone who used the UI before.
 
 | grey-mother | forge | forge-ui | forge-controller | agent |
 |---|---|---|---|---|
+| 0.7.0 | 1.8.0 | 1.5.0 | 1.3.0 | 0.5.0 |
 | 0.6.0 | 1.5.0 | 1.4.1 | 1.2.1 | 0.4.0 |
 | 0.5.0 | 1.4.0 | 1.3.0 | 1.2.1 | 0.3.1 |
 | 0.4.0 | 1.3.0 | 1.2.0 | 1.2.0 | 0.3.0 |
@@ -361,15 +509,8 @@ name that was typed then.
 
 ## 🚧 What is not there yet
 
-The chart installs, forge, forge-ui and forge-controller start, and a ticket created in the UI
-puts its run request on Kafka. From there on:
-
-- **forge-controller does not read the run requests by default.** Version 1.2.0 can read them
-  and create the Jobs, but its Kafka consumer is off unless you set
-  `forge-controller.runner.stationConsumerEnabled`. Until then a request waits on the topic and
-  no Job starts.
-- **Deploy, monitor and revert are not built yet.** Forge already has a `deploy` station and gives
-  every ticket a risk level from `R0` to `R3`, but nothing runs at that station yet.
+- **Deploy, monitor and revert are not built yet.** Forge already has a `deploy` station, but nothing
+  runs there: a ticket is done once its pull requests are merged.
 
 ## 📦 Releasing
 
