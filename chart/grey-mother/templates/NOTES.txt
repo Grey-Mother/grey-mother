@@ -14,8 +14,27 @@ If one does not start, look at what it is waiting for:
   kubectl -n {{ .Release.Namespace }} get pods
   kubectl -n {{ .Release.Namespace }} logs deployment/{{ .Values.forge.fullnameOverride }}
 
-The usual causes are a prerequisite that is missing: a Secret (forge-postgres, forge-auth,
-github-app, litellm-agent-key), the Kafka topic, or a Kafka broker address that cannot be reached.
+{{- $appSecret := .Values.forge.github.appSecret }}
+{{- $secrets := list "forge-postgres" "forge-auth" "litellm-agent-key" }}
+{{- range .Values.global.github.organizations }}
+{{- $secrets = append $secrets (printf "%s-%s" $appSecret .) }}
+{{- else }}
+{{- $secrets = append $secrets $appSecret }}
+{{- end }}
+{{- with .Values.forge.aiCredentials.keySecret.name }}
+{{- $secrets = append $secrets . }}
+{{- end }}
+
+The usual causes are a prerequisite that is missing: the Kafka topic, a Kafka broker address that
+cannot be reached, or one of these Secrets:
+{{- range $secrets }}
+  {{ . }}
+{{- end }}
+{{- if and .Values.forge.aiCredentials.keySecret.name (not .Values.forge.networkPolicy.enabled) }}
+
+WARNING: people can add their Claude plan, but forge.networkPolicy.enabled is off. Any pod in the
+cluster can then reach the route that gives a run its token. Turn it on.
+{{- end }}
 
 The UI, from your machine:
   kubectl -n {{ .Release.Namespace }} port-forward service/{{ index .Values "forge-ui" "fullnameOverride" }} {{ index .Values "forge-ui" "service" "port" }}
