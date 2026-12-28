@@ -199,7 +199,7 @@ You set it up once:
 3. Put the client's secret into the Secret `forge-auth` above, and the rest into `forge.auth` in
    your values file: the address, the client's ID and the emails of the first admins.
 
-The admins sign in first and invite everyone else on the UI's People page, each with a role:
+The admins sign in first and invite everyone else on the UI's Members page, each with a role:
 viewer, member, approver or admin. No email is sent: tell people the address yourself.
 
 Another OpenID Connect provider works too: set `forge.auth.issuerUrl`.
@@ -434,9 +434,36 @@ forge:
 
 ### Working from an AI client
 
-Claude Code, Cursor and other MCP clients can read the board, create tickets and decide gates. Each
-person creates a personal token on the UI's Settings page, which also shows the setup for their
-client. The address is `publicUrl` followed by `/mcp`, and needs no setting of its own.
+Claude Code, Cursor and other MCP clients can read the board, create tickets and decide gates. The
+UI's Settings page shows each person the setup for their client. Claude Code signs in with the
+browser, where the person picks what it may do. For a client that cannot sign in by itself, they
+create a personal token on the same page. The address is `publicUrl` followed by `/mcp`, and needs
+no setting of its own.
+
+### Posting to Slack
+
+Forge can post every ticket whose pull requests are all merged to one Slack channel: its title, its
+risk and links to the pull requests. It is off until you set a channel.
+
+1. Create a [Slack app](https://api.slack.com/apps) with the bot scope `chat:write`, install it to
+   your workspace, and invite it to the channel with `/invite @your-app`.
+2. Save its bot token (`xoxb-...`) in a file, with no line break at the end, and create the Secret
+   from it. Forge does not start with a channel while the Secret is missing:
+
+   ```bash
+   kubectl -n grey-mother create secret generic forge-slack \
+     --from-file=bot-token=./slack-bot-token
+   ```
+
+3. Set the channel, by its name without the `#` or by its ID:
+
+   ```yaml
+   forge:
+     slack:
+       channel: deploys
+   ```
+
+When Slack refuses a post, the ticket is still done, and its Deploy step in the UI shows why.
 
 ### Opening the UI outside the cluster
 
@@ -499,6 +526,7 @@ After it, the admins sign in and invite everyone who used the UI before.
 
 | grey-mother | forge | forge-ui | forge-controller | agent |
 |---|---|---|---|---|
+| 0.8.0 | 1.9.0 | 1.6.0 | 1.3.0 | 0.5.0 |
 | 0.7.0 | 1.8.0 | 1.5.0 | 1.3.0 | 0.5.0 |
 | 0.6.0 | 1.5.0 | 1.4.1 | 1.2.1 | 0.4.0 |
 | 0.5.0 | 1.4.0 | 1.3.0 | 1.2.1 | 0.3.1 |
@@ -509,8 +537,9 @@ After it, the admins sign in and invite everyone who used the UI before.
 
 ## 🚧 What is not there yet
 
-- **Deploy, monitor and revert are not built yet.** Forge already has a `deploy` station, but nothing
-  runs there: a ticket is done once its pull requests are merged.
+- **Deploy, monitor and revert are not built yet.** Forge already has a `deploy` station, but all it does
+  there is [tell a Slack channel](#posting-to-slack) that the ticket's pull requests are merged, when
+  you set one. Then the ticket is done.
 
 ## 📦 Releasing
 

@@ -47,7 +47,7 @@ forge:
     # Required. The ID of your OAuth client. Its secret is in the Secret forge-auth, key
     # client-secret.
     clientId: ''
-    # Required. The work emails of the first admins. They invite everyone else on the People page.
+    # Required. The work emails of the first admins. They invite everyone else on the Members page.
     adminEmails: []
   github:
     # Required with several global.github.organizations: the one of a ticket that names none. On an
