@@ -438,6 +438,31 @@ Claude Code, Cursor and other MCP clients can read the board, create tickets and
 person creates a personal token on the UI's Settings page, which also shows the setup for their
 client. The address is `publicUrl` followed by `/mcp`, and needs no setting of its own.
 
+### Posting to Slack
+
+Forge can post every ticket whose pull requests are all merged to one Slack channel: its title, its
+risk and links to the pull requests. It is off until you set a channel.
+
+1. Create a [Slack app](https://api.slack.com/apps) with the bot scope `chat:write`, install it to
+   your workspace, and invite it to the channel with `/invite @your-app`.
+2. Save its bot token (`xoxb-...`) in a file, with no line break at the end, and create the Secret
+   from it. Forge does not start with a channel while the Secret is missing:
+
+   ```bash
+   kubectl -n grey-mother create secret generic forge-slack \
+     --from-file=bot-token=./slack-bot-token
+   ```
+
+3. Set the channel, by its name without the `#` or by its ID:
+
+   ```yaml
+   forge:
+     slack:
+       channel: deploys
+   ```
+
+When Slack refuses a post, the ticket is still done, and its Deploy step in the UI shows why.
+
 ### Opening the UI outside the cluster
 
 Until you turn its Ingress on, the UI is reached only inside the cluster or with
@@ -510,8 +535,9 @@ After it, the admins sign in and invite everyone who used the UI before.
 
 ## 🚧 What is not there yet
 
-- **Deploy, monitor and revert are not built yet.** Forge already has a `deploy` station, but nothing
-  runs there: a ticket is done once its pull requests are merged.
+- **Deploy, monitor and revert are not built yet.** Forge already has a `deploy` station, but all it does
+  there is [tell a Slack channel](#posting-to-slack) that the ticket's pull requests are merged, when
+  you set one. Then the ticket is done.
 
 ## 📦 Releasing
 
