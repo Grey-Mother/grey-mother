@@ -199,7 +199,7 @@ You set it up once:
 3. Put the client's secret into the Secret `forge-auth` above, and the rest into `forge.auth` in
    your values file: the address, the client's ID and the emails of the first admins.
 
-The admins sign in first and invite everyone else on the UI's People page, each with a role:
+The admins sign in first and invite everyone else on the UI's Members page, each with a role:
 viewer, member, approver or admin. No email is sent: tell people the address yourself.
 
 Another OpenID Connect provider works too: set `forge.auth.issuerUrl`.
@@ -434,9 +434,11 @@ forge:
 
 ### Working from an AI client
 
-Claude Code, Cursor and other MCP clients can read the board, create tickets and decide gates. Each
-person creates a personal token on the UI's Settings page, which also shows the setup for their
-client. The address is `publicUrl` followed by `/mcp`, and needs no setting of its own.
+Claude Code, Cursor and other MCP clients can read the board, create tickets and decide gates. The
+UI's Settings page shows each person the setup for their client. Claude Code signs in with the
+browser, where the person picks what it may do. For a client that cannot sign in by itself, they
+create a personal token on the same page. The address is `publicUrl` followed by `/mcp`, and needs
+no setting of its own.
 
 ### Posting to Slack
 

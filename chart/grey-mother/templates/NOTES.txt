@@ -24,6 +24,9 @@ If one does not start, look at what it is waiting for:
 {{- with .Values.forge.aiCredentials.keySecret.name }}
 {{- $secrets = append $secrets . }}
 {{- end }}
+{{- if .Values.forge.slack.channel }}
+{{- $secrets = append $secrets .Values.forge.slack.tokenSecret.name }}
+{{- end }}
 
 The usual causes are a prerequisite that is missing: the Kafka topic, a Kafka broker address that
 cannot be reached, or one of these Secrets:
@@ -43,7 +46,7 @@ The UI, from your machine:
 
 People sign in at {{ $publicUrl }}, and only at that address. The Google client's
 redirect URI must be {{ $publicUrl }}/api/v1/auth/callback
-The admins of forge.auth.adminEmails get in first, and invite the others on the People page.
+The admins of forge.auth.adminEmails get in first, and invite the others on the Members page.
 {{- if index .Values "forge-ui" "ingress" "enabled" }}
 {{- $ingressUrl := printf "https://%s" (index .Values "forge-ui" "ingress" "host") }}
 {{- if ne $publicUrl $ingressUrl }}
