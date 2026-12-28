@@ -139,7 +139,10 @@ The chart installs none of these. Set them up before you install it.
   and tables, because forge's migrations run with it.
 - **An LLM gateway** that speaks the OpenAI API. The project is tested with
   [LiteLLM](https://github.com/BerriAI/litellm). Create a virtual key with a budget for the
-  agents; do not give them a provider key.
+  agents; do not give them a provider key. The gateway must offer `claude-opus-5-6`, and the key
+  must allow it: forge's pipeline names that model, and it wins over `agent.llm.defaultModel`.
+  Claude runs use the gateway's Anthropic Messages API when it has one. If your gateway refuses
+  those requests, set `agent.llm.api` to `openai`.
 - **A GitHub App** installed on the repositories the agents may work on. The steps are in the
   [agent's README](https://github.com/Grey-Mother/agent#1-create-a-github-app). It needs these
   repository permissions:
@@ -279,7 +282,7 @@ forge:
 agent:
   llm:
     baseUrl: http://litellm.litellm.svc:4000/v1
-    defaultModel: claude-opus-5-5
+    defaultModel: claude-opus-5-6
 
 # Shown after "Grey Mother_" on the UI's logo. Without it the logo reads "Grey Mother_forge".
 forge-ui:
@@ -483,6 +486,11 @@ chart already lets the forge-ui pods of the namespace through.
 A version of this chart names one version of each part, so it is a set of versions that belong
 together. Upgrade the factory by upgrading this chart, not the parts one by one.
 
+**Upgrading from 0.8.0 or older** changes the model of new tickets from `claude-opus-5-5` to
+`claude-opus-5-6`. Before `helm upgrade`, add the new model to your gateway and allow it for the key
+in the Secret `litellm-agent-key`. Without it the runs of new tickets fail. Keep the old model until
+the tickets you already have are done: a ticket stays on the model it was created with.
+
 **Upgrading from 0.6.0 or older** needs more of the GitHub App, and starts agents. Before
 `helm upgrade`:
 
@@ -526,6 +534,7 @@ After it, the admins sign in and invite everyone who used the UI before.
 
 | grey-mother | forge | forge-ui | forge-controller | agent |
 |---|---|---|---|---|
+| 0.9.0 | 1.9.1 | 1.6.0 | 1.3.0 | 0.5.1 |
 | 0.8.0 | 1.9.0 | 1.6.0 | 1.3.0 | 0.5.0 |
 | 0.7.0 | 1.8.0 | 1.5.0 | 1.3.0 | 0.5.0 |
 | 0.6.0 | 1.5.0 | 1.4.1 | 1.2.1 | 0.4.0 |
