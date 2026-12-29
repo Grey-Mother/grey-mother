@@ -151,7 +151,10 @@ The chart installs none of these. Set them up before you install it.
   |---|---|
   | Contents, Pull requests, Issues | Read and write |
   | Checks, Commit statuses, Actions | Read-only |
-  | Workflows | Read and write, only if agents may change `.github/workflows/` |
+
+  Do not grant **Workflows**. Agents cannot change files under `.github/workflows/`, which could
+  expose secrets: their tokens never ask for it. A ticket whose plan changes a workflow file stops
+  at the plan station, names the files, and a person makes that change by hand.
 
   When a ruleset on your main branch requires a review, also
   [let the App merge](#letting-the-github-app-merge). To work in more than one GitHub
