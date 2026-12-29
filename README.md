@@ -534,7 +534,7 @@ After it, the admins sign in and invite everyone who used the UI before.
 
 | grey-mother | forge | forge-ui | forge-controller | agent |
 |---|---|---|---|---|
-| 0.11.0 | 1.11.0 | 1.7.0 | 1.4.0 | 0.6.0 |
+| 0.11.0 | 1.11.0 | 1.8.0 | 1.4.0 | 0.6.0 |
 | 0.10.0 | 1.10.0 | 1.7.0 | 1.4.0 | 0.6.0 |
 | 0.9.0 | 1.9.1 | 1.6.0 | 1.3.0 | 0.5.1 |
 | 0.8.0 | 1.9.0 | 1.6.0 | 1.3.0 | 0.5.0 |
