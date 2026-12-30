@@ -1,4 +1,4 @@
-Grey-Mother {{ .Chart.Version }} is installed in namespace {{ .Release.Namespace }}:
+Forge is installed in namespace {{ .Release.Namespace }} (chart {{ .Chart.Version }}):
 
   forge             the API                    Deployment "{{ .Values.forge.fullnameOverride }}"
   forge-ui          the web UI                 Deployment "{{ index .Values "forge-ui" "fullnameOverride" }}"

@@ -1,9 +1,9 @@
 apiVersion: v2
 name: grey-mother
-description: The Grey-Mother software factory. Installs forge, forge-ui, forge-controller and the agent in one namespace, already connected to each other.
+description: Forge, the software factory. Installs the forge API, forge-ui, forge-controller and the agent in one namespace, already connected to each other.
 type: application
 # The version of this chart. Each version names one version of every component (below), so a
-# version of Grey-Mother is a set of component versions that belong together.
+# version of Forge is a set of component versions that belong together.
 version: 0.13.0
 appVersion: "0.13.0"
 home: https://github.com/Grey-Mother/grey-mother
