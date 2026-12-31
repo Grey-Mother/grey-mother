@@ -26,6 +26,8 @@ const ENDED_BADLY = ['failed', 'incomplete', 'cancelled', 'rolled_back'];
 
 // NOTE: the ticket the scenario is at, which the report of a failure shows too
 let ticketId;
+// NOTE: the first thing that went wrong in watchAgents, which works between the steps; waitFor throws it
+let watchError;
 
 const say = (text) => console.log(`  ${text}`);
 const isStart = (action) => action === 'start';
@@ -68,29 +70,58 @@ function keepLog(id, name) {
   stderr.pipe(log, { end: false });
 }
 
+function inspect(...args) {
+  const output = docker(...args);
+  const [found] = JSON.parse(output);
+
+  return found;
+}
+
+function keepError(err) {
+  watchError ??= err;
+}
+
+function readEvent(seen, line) {
+  const { Action: action, Actor: actor } = JSON.parse(line);
+  const { name, 'forge.role': role, 'forge.run-id': runId } = actor.Attributes;
+
+  if (!ROLES.includes(role)) return;
+
+  if (isStart(action)) {
+    keepLog(actor.ID, name);
+
+    return;
+  }
+
+  const { Config: config, Mounts: mounts, Image: image } = inspect('inspect', actor.ID);
+  const { Config: imageConfig } = inspect('image', 'inspect', image);
+  const names = ownNames(config.Env, imageConfig.Env);
+
+  seen.push({ id: actor.ID, name, role, runId, names, mounts });
+}
+
 // NOTE: looks at each container as Docker makes it, since the controller removes it after the run
 function watchAgents() {
   const seen = [];
-  const since = String(Math.floor(Date.now() / 1_000));
+  const now = Date.now();
+  const seconds = Math.floor(now / 1_000);
+  const since = String(seconds);
   const filters = [AGENTS, 'event=create', 'event=start'].flatMap((filter) => ['--filter', filter]);
   const events = spawn('docker', ['events', '--since', since, ...filters, '--format', '{{json .}}'], { stdio: ['ignore', 'pipe', 'inherit'] });
 
+  events.on('error', keepError);
+  events.on('close', (code, signal) => {
+    const err = new Error(`"docker events" ended early, with ${code ?? signal}`);
+
+    keepError(err);
+  });
+
   createInterface({ input: events.stdout }).on('line', (line) => {
-    const { Action: action, Actor: actor } = JSON.parse(line);
-    const { name, 'forge.role': role, 'forge.run-id': runId } = actor.Attributes;
-
-    if (!ROLES.includes(role)) return;
-
-    if (isStart(action)) {
-      keepLog(actor.ID, name);
-
-      return;
+    try {
+      readEvent(seen, line);
+    } catch (err) {
+      keepError(err);
     }
-
-    const [{ Config: config, Mounts: mounts, Image: image }] = JSON.parse(docker('inspect', actor.ID));
-    const [{ Config: imageConfig }] = JSON.parse(docker('image', 'inspect', image));
-
-    seen.push({ id: actor.ID, name, role, runId, names: ownNames(config.Env, imageConfig.Env), mounts });
   });
 
   return seen;
@@ -117,6 +148,8 @@ async function waitFor(what, limitMs, check) {
   const end = Date.now() + limitMs;
 
   while (Date.now() < end) {
+    if (watchError) throw watchError;
+
     const found = await check();
 
     if (found) return found;
@@ -145,6 +178,8 @@ async function waitForForge() {
 
     return models;
   } catch (err) {
+    if (watchError) throw watchError;
+
     throw new Error(err.message, { cause: last });
   }
 }
@@ -187,9 +222,17 @@ async function waitForGate(kind) {
 
 const approve = ({ id }) => call('PATCH', `/gates/${id}`, { status: 'approved' });
 
+function readTemplate(file) {
+  const path = join(E2E_WORK, file);
+  const manifest = readFileSync(path, 'utf8');
+  const names = namesInTemplate(manifest);
+
+  return names;
+}
+
 function checkEnvNames(seen, excused) {
-  const required = namesInTemplate(readFileSync(join(E2E_WORK, 'job-required.yaml'), 'utf8'));
-  const allowed = namesInTemplate(readFileSync(join(E2E_WORK, 'job-allowed.yaml'), 'utf8'));
+  const required = readTemplate('job-required.yaml');
+  const allowed = readTemplate('job-allowed.yaml');
   const problems = seen.flatMap(({ name, role, names }) => {
     const found = differences({ names, required: required[role], allowed: allowed[role], excused });
     const named = found.map((problem) => `${name}: ${problem}`);
@@ -235,7 +278,10 @@ async function checkNothingStartsWithoutFirewall(seen) {
 
   await createTicket('Say hello');
   await setTimeout(NO_AGENT_MS);
-  assert.deepEqual([seen, agentContainers()], [[], []], 'An agent was started without the firewall');
+
+  const containers = agentContainers();
+
+  assert.deepEqual([seen, containers], [[], []], 'An agent was started without the firewall');
   say('No agent starts without the firewall');
   compose('start', 'firewall');
   await waitFor('an agent, with the firewall back', START_MS, () => !isEmpty(seen));
@@ -253,7 +299,10 @@ async function restartControllerInBuild(seen) {
   const { id } = await waitFor("the build's agent", RUN_MS, () => seen.find((one) => one.runId === runId && isAgent(one)));
 
   compose('restart', 'forge-controller');
-  assert.ok(docker('ps', '--quiet', '--no-trunc').includes(id), 'The build did not outlast the restart of the controller, so this proved nothing');
+
+  const running = docker('ps', '--quiet', '--no-trunc').split('\n');
+
+  assert.ok(running.includes(id), 'The build did not outlast the restart of the controller, so this proved nothing');
   say('The controller restarted during the build');
 }
 
@@ -294,10 +343,11 @@ function checkPlanScenario(seen, runs) {
 async function planScenario() {
   const seen = watchAgents();
   const { metadata, data } = await waitForForge();
+  const user = compose('exec', '-T', 'forge-controller', 'id', '-u');
 
   assert.equal(metadata.source, 'builtin');
   assert.ok(!isEmpty(data), 'Forge has no built-in models');
-  assert.equal(compose('exec', '-T', 'forge-controller', 'id', '-u'), '1000');
+  assert.equal(user, '1000');
   await call('PUT', CREDENTIAL, { token: E2E_PLAN_TOKEN });
 
   await checkNothingStartsWithoutFirewall(seen);
@@ -316,7 +366,13 @@ async function planScenario() {
 
   const { runs } = await waitForMerge();
 
-  await waitFor('the agents to be removed', CLEANUP_MS, () => isEmpty(agentContainers()));
+  await waitFor('the agents to be removed', CLEANUP_MS, () => {
+    const left = agentContainers();
+    const isGone = isEmpty(left);
+
+    return isGone;
+  });
+
   checkPlanScenario(seen, runs);
 }
 
@@ -347,14 +403,16 @@ async function apiKeyScenario() {
 async function reportTicket() {
   const ticket = await call('GET', `/tickets/${ticketId}`);
   const last = ticket.runs.at(-1);
+  const shownTicket = JSON.stringify(ticket, null, 2);
 
-  console.error('The ticket:', JSON.stringify(ticket, null, 2));
+  console.error('The ticket:', shownTicket);
 
   if (!last) return;
 
   const run = await call('GET', `/tickets/${ticketId}/runs/${last.id}`);
+  const shownRun = JSON.stringify(run, null, 2);
 
-  console.error('Its last run:', JSON.stringify(run, null, 2));
+  console.error('Its last run:', shownRun);
 }
 
 const scenarios = { plan: planScenario, 'api-key': apiKeyScenario };
