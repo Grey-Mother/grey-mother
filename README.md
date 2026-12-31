@@ -326,6 +326,13 @@ kubectl -n grey-mother port-forward service/forge-ui 8080
 If your gateway is not LiteLLM in the namespace `litellm`, also set `agent.networkPolicy.llm`,
 so the agent pods may reach it.
 
+### On one machine, without Kubernetes
+
+For a homelab, Forge also runs on one Linux machine with Docker Compose: no Kubernetes, no Kafka, and
+a Claude plan is enough to pay for the agents. Download `forge-homelab-X.Y.Z.tar.gz` from the
+[latest release](https://github.com/Grey-Mother/grey-mother/releases/latest) and follow the
+[guide](homelab/README.md). Read its part about security first: sign-in is off until you turn it on.
+
 ## ⚙️ Configure
 
 The chart's own values are few: the Kafka brokers, the sign-in, the GitHub organizations, Claude
@@ -571,9 +578,14 @@ together.
    adds the row to the [Versions](#-versions) table. Check it against the release notes it links,
    and merge it. If it is missing, start the workflow from the Actions tab, or run
    `scripts/bump-components.sh` and open it yourself. CI checks that the three agree.
-2. After the merge, an admin starts the **release:tag** workflow from the Actions tab. It
-   publishes the chart with the version in `Chart.yaml`, then creates the tag and the GitHub
-   release. A version that is already released is refused.
+2. After the merge, an admin starts the **release:tag** workflow from the Actions tab. It first runs
+   the end-to-end test of the [homelab bundle](homelab/README.md), which takes a ticket from plan to
+   merge with these versions; when that fails, nothing is released. Then it publishes the chart with
+   the version in `Chart.yaml`, and creates the tag and the GitHub release with the bundle attached.
+   A version that is already released is refused.
+
+The test, `tests/homelab/run.sh`, also runs for every pull request, and every night on the
+components' main branches.
 
 ## ⚖️ License
 
