@@ -1,27 +1,14 @@
-// scripts/homelab-bundle.sh, run on a copy of the repository with a stand-in for helm.
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs';
+// NOTE: scripts/homelab-bundle.sh, run on a copy of the repository
+import { CHART, PIPELINE, createCopy, edit, removeCopy, standInForHelm } from '../utils/bundle.mjs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'fs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { spawnSync } from 'child_process';
-import { join, resolve } from 'path';
 import assert from 'assert/strict';
-import { tmpdir } from 'os';
-
-const ROOT = resolve(import.meta.dirname, '../..');
-const CHART = 'chart/grey-mother/Chart.yaml';
-const PIPELINE = 'version: 1\n';
+import { join } from 'path';
 
 describe('homelab-bundle.sh', () => {
   let copy;
   let output;
-
-  // NOTE: writes the chart where the script asks for it, and keeps what it was asked
-  function standInForHelm(script) {
-    const bin = join(copy, 'bin');
-
-    mkdirSync(bin);
-    writeFileSync(join(bin, 'helm'), `#!/usr/bin/env bash\necho "$*" >> "${copy}/helm.txt"\n${script}\n`);
-    chmodSync(join(bin, 'helm'), 0o755);
-  }
 
   function bundle() {
     const result = spawnSync('bash', [join(copy, 'scripts/homelab-bundle.sh'), output], {
@@ -41,21 +28,20 @@ describe('homelab-bundle.sh', () => {
 
   function unpacked() {
     const name = `forge-homelab-${chartVersions().chart}`;
+    const dir = join(output, name);
     const { status, stderr } = spawnSync('tar', ['-xzf', join(output, `${name}.tar.gz`), '-C', output], { encoding: 'utf8' });
 
     assert.equal(status, 0, stderr);
 
-    return join(output, name);
+    return dir;
   }
 
   beforeEach(() => {
-    copy = mkdtempSync(join(tmpdir(), 'homelab-bundle-'));
+    copy = createCopy();
     output = join(copy, 'output');
-    for (const path of ['homelab', 'scripts', CHART]) cpSync(join(ROOT, path), join(copy, path), { recursive: true });
-    standInForHelm(`mkdir -p "\${@: -1}/forge" && printf '${PIPELINE.trim()}\\n' > "\${@: -1}/forge/pipeline.yaml"`);
   });
 
-  afterEach(() => rmSync(copy, { recursive: true, force: true }));
+  afterEach(() => removeCopy(copy));
 
   it('names the versions of Chart.yaml, and leaves no placeholder', () => {
     const { status, stderr } = bundle();
@@ -90,7 +76,7 @@ describe('homelab-bundle.sh', () => {
   });
 
   it('holds only its own files, never a key or a .env that lies next to them', () => {
-    mkdirSync(join(copy, 'homelab/files/github-app'));
+    mkdirSync(join(copy, 'homelab/files/github-app'), { recursive: true });
     writeFileSync(join(copy, 'homelab/files/github-app/private-key.pem'), 'a key');
     writeFileSync(join(copy, 'homelab/.env'), 'CONTROLLER_TOKEN=a-token');
     bundle();
@@ -120,37 +106,25 @@ describe('homelab-bundle.sh', () => {
   const failures = [
     {
       name: 'a component has no version',
-      change: () => edit(CHART, /(- name: agent\n)\s+version: \S+\n/, '$1'),
+      change: () => edit(copy, CHART, /(- name: agent\n)\s+version: \S+\n/, '$1'),
       message: /The version of agent in .*Chart\.yaml, '', is not X\.Y\.Z/,
     },
     {
       name: 'the chart has a pre-release version',
-      change: () => edit(CHART, /^version: \S+$/m, 'version: 1.0.0-rc.1'),
+      change: () => edit(copy, CHART, /^version: \S+$/m, 'version: 1.0.0-rc.1'),
       message: /The version of grey-mother in .*Chart\.yaml, '1\.0\.0-rc\.1', is not X\.Y\.Z/,
     },
     {
       name: 'a placeholder has no version',
-      change: () => edit('homelab/compose.yaml', '@AGENT_VERSION@', '@OTHER_VERSION@'),
+      change: () => edit(copy, 'homelab/compose.yaml', '@AGENT_VERSION@', '@OTHER_VERSION@'),
       message: /@OTHER_VERSION@[\s\S]*The placeholders above have no version/,
     },
     {
       name: "forge's chart cannot be downloaded",
-      change: () => {
-        rmSync(join(copy, 'bin'), { recursive: true });
-        standInForHelm('echo "Error: not found" >&2; exit 1');
-      },
+      change: () => standInForHelm(copy, 'echo "Error: not found" >&2; exit 1'),
       message: /Error: not found/,
     },
   ];
-
-  function edit(file, from, to) {
-    const path = join(copy, file);
-    const text = readFileSync(path, 'utf8');
-    const edited = text.replace(from, to);
-
-    assert.notEqual(edited, text, `nothing to change in ${file}`);
-    writeFileSync(path, edited);
-  }
 
   for (const { name, change, message } of failures) {
     it(`stops with an error and makes no bundle when ${name}`, () => {

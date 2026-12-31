@@ -1,12 +1,9 @@
-// The two scenarios of run.sh, which starts the bundle, sets the variables and runs this in the
-// bundle's folder. A person's part goes through the UI's address, the machine's through Docker.
-//   node scenario.mjs plan      a ticket from plan to merge, with only the token of a Claude plan
-//   node scenario.mjs api-key   a second ticket up to its plan, paid with an API key
+// NOTE: run by run.sh in the bundle's folder: `plan` takes a ticket from plan to merge on a Claude plan, `api-key` takes one up to its plan
 import { ROLES, differences, namesInTemplate, ownNames } from './env-names.mjs';
-import { execFileSync, spawn } from 'child_process';
 import { createWriteStream, readFileSync } from 'fs';
-import { createInterface } from 'readline';
+import { execFileSync, spawn } from 'child_process';
 import { setTimeout } from 'timers/promises';
+import { createInterface } from 'readline';
 import { randomUUID } from 'crypto';
 import assert from 'assert/strict';
 import { join } from 'path';
@@ -19,19 +16,29 @@ const POLL_MS = 2_000;
 const START_MS = 180_000;
 const RUN_MS = 480_000;
 const CLEANUP_MS = 60_000;
-// Three times what the controller waits between two questions for work.
+// NOTE: three times what the controller waits between two questions for work
 const NO_AGENT_MS = 15_000;
+const CALL_MS = 30_000;
+const DOCKER_MS = 120_000;
+const DOCKER_OUTPUT = 64 * 1024 * 1024;
+const STATIONS = ['plan', 'build', 'review'];
 const ENDED_BADLY = ['failed', 'incomplete', 'cancelled', 'rolled_back'];
 
-// The ticket the scenario is at, for the report of a failure.
+// NOTE: the ticket the scenario is at, which the report of a failure shows too
 let ticketId;
 
 const say = (text) => console.log(`  ${text}`);
-
-// ---- Docker ----
+const isStart = (action) => action === 'start';
+const isOpen = ({ status }) => status === 'open';
+const isDone = ({ status }) => status === 'done';
+const isBuild = ({ station }) => station === 'build';
+const isAgent = ({ role }) => role === 'agent';
+const isQuestion = ({ path }) => path === '/v1/messages';
+const isEmpty = ({ length }) => length === 0;
+const isAlone = ({ length }) => length === 1;
 
 function docker(...args) {
-  const output = execFileSync('docker', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const output = execFileSync('docker', args, { encoding: 'utf8', maxBuffer: DOCKER_OUTPUT, timeout: DOCKER_MS });
   const text = output.trim();
 
   return text;
@@ -45,7 +52,6 @@ function agentContainers() {
   return ids;
 }
 
-/** The requests the fake model got, without its other output. */
 function modelCalls() {
   const lines = compose('logs', '--no-color', '--no-log-prefix', 'model').split('\n');
   const calls = lines.filter((line) => line.startsWith('{')).map((line) => JSON.parse(line));
@@ -53,14 +59,21 @@ function modelCalls() {
   return calls;
 }
 
-/** Notes every container of a run as Docker makes it, since the controller removes it after the run. */
+function keepLog(id, name) {
+  const file = join(E2E_LOGS, `${name}.log`);
+  const log = createWriteStream(file);
+  const { stdout, stderr } = spawn('docker', ['logs', '--follow', id]);
+
+  stdout.pipe(log, { end: false });
+  stderr.pipe(log, { end: false });
+}
+
+// NOTE: looks at each container as Docker makes it, since the controller removes it after the run
 function watchAgents() {
   const seen = [];
-  const events = spawn(
-    'docker',
-    ['events', '--since', String(Math.floor(Date.now() / 1_000)), '--filter', AGENTS, '--filter', 'event=create', '--filter', 'event=start', '--format', '{{json .}}'],
-    { stdio: ['ignore', 'pipe', 'inherit'] },
-  );
+  const since = String(Math.floor(Date.now() / 1_000));
+  const filters = [AGENTS, 'event=create', 'event=start'].flatMap((filter) => ['--filter', filter]);
+  const events = spawn('docker', ['events', '--since', since, ...filters, '--format', '{{json .}}'], { stdio: ['ignore', 'pipe', 'inherit'] });
 
   createInterface({ input: events.stdout }).on('line', (line) => {
     const { Action: action, Actor: actor } = JSON.parse(line);
@@ -68,12 +81,8 @@ function watchAgents() {
 
     if (!ROLES.includes(role)) return;
 
-    if (action === 'start') {
-      const log = createWriteStream(join(E2E_LOGS, `${name}.log`));
-      const { stdout, stderr } = spawn('docker', ['logs', '--follow', actor.ID]);
-
-      stdout.pipe(log, { end: false });
-      stderr.pipe(log, { end: false });
+    if (isStart(action)) {
+      keepLog(actor.ID, name);
 
       return;
     }
@@ -87,14 +96,14 @@ function watchAgents() {
   return seen;
 }
 
-// ---- Forge, through the UI ----
-
 async function call(method, path, body) {
   const res = await fetch(`${API}${path}`, {
     method,
     headers: { 'Content-Type': 'application/json', 'X-Request-Id': randomUUID() },
     body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(CALL_MS),
   });
+
   const text = await res.text();
 
   if (!res.ok) throw new Error(`${method} ${path} answered ${res.status}: ${text}`);
@@ -140,7 +149,7 @@ async function waitForForge() {
   }
 }
 
-/** The ticket, or an error as soon as it or one of its runs ended badly. */
+// NOTE: throws as soon as the ticket or one of its runs ended badly, in place of waiting for nothing
 async function readTicket() {
   const ticket = await call('GET', `/tickets/${ticketId}`);
   const bad = [ticket, ...ticket.runs].find(({ status }) => ENDED_BADLY.includes(status));
@@ -166,7 +175,7 @@ async function createTicket(title) {
 async function waitForGate(kind) {
   const gate = await waitFor(`the gate ${kind}`, RUN_MS, async () => {
     const { gates } = await readTicket();
-    const open = gates.find((one) => one.kind === kind && one.status === 'open');
+    const open = gates.find((one) => one.kind === kind && isOpen(one));
 
     return open;
   });
@@ -178,22 +187,20 @@ async function waitForGate(kind) {
 
 const approve = ({ id }) => call('PATCH', `/gates/${id}`, { status: 'approved' });
 
-// ---- Checks ----
-
-/** Docker mode must give the containers the env names the Job template has. */
 function checkEnvNames(seen, excused) {
   const required = namesInTemplate(readFileSync(join(E2E_WORK, 'job-required.yaml'), 'utf8'));
   const allowed = namesInTemplate(readFileSync(join(E2E_WORK, 'job-allowed.yaml'), 'utf8'));
   const problems = seen.flatMap(({ name, role, names }) => {
     const found = differences({ names, required: required[role], allowed: allowed[role], excused });
+    const named = found.map((problem) => `${name}: ${problem}`);
 
-    return found.map((problem) => `${name}: ${problem}`);
+    return named;
   });
 
   assert.deepEqual(problems, [], 'Docker mode and the Job template have other env names');
 }
 
-/** Every run had one container of each role, also the one the controller restarted in. */
+// NOTE: also the run the controller restarted in must have only one container of each role
 function checkContainers(seen, runs) {
   const made = seen.map(({ runId, role }) => `${runId} ${role}`).sort();
   const expected = runs.flatMap(({ id }) => ROLES.map((role) => `${id} ${role}`)).sort();
@@ -205,44 +212,45 @@ function checkContainers(seen, runs) {
   assert.deepEqual(withSocket, [], 'An agent has the Docker socket');
 }
 
-/** Every question to the model came with this credential alone, and each station asked. */
 function checkCredentials(calls, credential, stations) {
-  const questions = calls.filter(({ path }) => path === '/v1/messages');
-  const others = questions.filter(({ credentials }) => credentials.length !== 1 || credentials[0] !== credential);
+  const questions = calls.filter(isQuestion);
+  const others = questions.filter(({ credentials }) => !isAlone(credentials) || credentials[0] !== credential);
   const asked = stations.filter((station) => questions.some((one) => one.station === station));
 
   assert.deepEqual(others, [], `A call to the model was not made with the ${credential}`);
   assert.deepEqual(asked, stations, 'A station did not ask the model');
 }
 
-// ---- Scenario 1 ----
-
 async function checkNothingStartsWithoutFirewall(seen) {
+  const stopped = new Date().toISOString();
+
   compose('stop', 'firewall');
+  // NOTE: what a reboot leaves behind; the volume can only be written through Docker
+  compose('run', '--rm', '--no-deps', '-T', 'firewall', 'sh', '-c', 'echo an-earlier-boot > /run/forge-firewall/boot-id');
+  await waitFor('the controller to stop and wait for the firewall', START_MS, () => {
+    const log = compose('logs', '--since', stopped, 'forge-controller');
 
-  const restarted = new Date().toISOString();
+    return log.includes('Waiting for the firewall');
+  });
 
-  compose('restart', 'forge-controller');
   await createTicket('Say hello');
-  await waitFor('the controller to wait for the firewall', START_MS, () =>
-    compose('logs', '--since', restarted, 'forge-controller').includes('Waiting for the firewall'),
-  );
   await setTimeout(NO_AGENT_MS);
   assert.deepEqual([seen, agentContainers()], [[], []], 'An agent was started without the firewall');
   say('No agent starts without the firewall');
   compose('start', 'firewall');
-  await waitFor('an agent, with the firewall back', START_MS, () => seen.length > 0);
+  await waitFor('an agent, with the firewall back', START_MS, () => !isEmpty(seen));
 }
 
 async function restartControllerInBuild(seen) {
   const { id: runId } = await waitFor('the build', RUN_MS, async () => {
     const { runs } = await readTicket();
-    const build = runs.find(({ station }) => station === 'build');
+    const build = runs.find(isBuild);
 
     return build;
   });
+
   // NOTE: the fake model holds its first answer to a build back, so the agent works during the restart
-  const { id } = await waitFor("the build's agent", RUN_MS, () => seen.find((one) => one.runId === runId && one.role === 'agent'));
+  const { id } = await waitFor("the build's agent", RUN_MS, () => seen.find((one) => one.runId === runId && isAgent(one)));
 
   compose('restart', 'forge-controller');
   assert.ok(docker('ps', '--quiet', '--no-trunc').includes(id), 'The build did not outlast the restart of the controller, so this proved nothing');
@@ -252,10 +260,11 @@ async function restartControllerInBuild(seen) {
 async function waitForMerge() {
   const ticket = await waitFor('the merge', RUN_MS, async () => {
     const current = await readTicket();
-    const isDone = current.status === 'done';
+    const merged = isDone(current) && current;
 
-    return isDone && current;
+    return merged;
   });
+
   const file = compose('exec', '-T', 'github', 'sh', '-c', `git -C /tmp/fake-github-*/${E2E_REPOSITORY}.git show main:hello.txt`);
 
   assert.equal(file, 'Hello from Forge');
@@ -264,12 +273,30 @@ async function waitForMerge() {
   return ticket;
 }
 
+function checkRuns(runs, stations, paidBy) {
+  const ended = runs.map(({ station, status, paid_by }) => [station, status, paid_by]);
+  const expected = stations.map((station) => [station, 'succeeded', paidBy]);
+
+  assert.deepEqual(ended, expected);
+}
+
+function checkPlanScenario(seen, runs) {
+  const calls = modelCalls();
+  const containers = docker('ps', '--all', '--format', '{{.Image}} {{.Names}}');
+
+  checkRuns(runs, STATIONS, 'plan');
+  checkContainers(seen, runs);
+  checkEnvNames(seen, ['LLM_BASE_URL', 'LLM_API_KEY']);
+  checkCredentials(calls, 'plan token', STATIONS);
+  assert.doesNotMatch(containers, /kafka|litellm/i);
+}
+
 async function planScenario() {
   const seen = watchAgents();
   const { metadata, data } = await waitForForge();
 
   assert.equal(metadata.source, 'builtin');
-  assert.ok(data.length > 0, 'Forge has no built-in models');
+  assert.ok(!isEmpty(data), 'Forge has no built-in models');
   assert.equal(compose('exec', '-T', 'forge-controller', 'id', '-u'), '1000');
   await call('PUT', CREDENTIAL, { token: E2E_PLAN_TOKEN });
 
@@ -289,18 +316,9 @@ async function planScenario() {
 
   const { runs } = await waitForMerge();
 
-  await waitFor('the agents to be removed', CLEANUP_MS, () => agentContainers().length === 0);
-  assert.deepEqual(
-    runs.map(({ station, status, paid_by }) => [station, status, paid_by]),
-    ['plan', 'build', 'review'].map((station) => [station, 'succeeded', 'plan']),
-  );
-  checkContainers(seen, runs);
-  checkEnvNames(seen, ['LLM_BASE_URL', 'LLM_API_KEY']);
-  checkCredentials(modelCalls(), 'plan token', ['plan', 'build', 'review']);
-  assert.doesNotMatch(docker('ps', '--all', '--format', '{{.Image}} {{.Names}}'), /kafka|litellm/i);
+  await waitFor('the agents to be removed', CLEANUP_MS, () => isEmpty(agentContainers()));
+  checkPlanScenario(seen, runs);
 }
-
-// ---- Scenario 2 ----
 
 async function apiKeyScenario() {
   const seen = watchAgents();
@@ -317,28 +335,26 @@ async function apiKeyScenario() {
 
   const { runs } = await readTicket();
 
-  assert.deepEqual(
-    runs.map(({ station, status, paid_by }) => [station, status, paid_by]),
-    [['plan', 'succeeded', 'gateway']],
-  );
+  checkRuns(runs, ['plan'], 'gateway');
   checkContainers(seen, runs);
   checkEnvNames(seen, []);
-  checkCredentials(modelCalls().slice(earlier), 'api key', ['plan']);
+
+  const calls = modelCalls().slice(earlier);
+
+  checkCredentials(calls, 'api key', ['plan']);
 }
 
-// ---- Start ----
-
-async function report(err) {
-  console.error(err);
-
-  if (!ticketId) return;
-
+async function reportTicket() {
   const ticket = await call('GET', `/tickets/${ticketId}`);
   const last = ticket.runs.at(-1);
 
   console.error('The ticket:', JSON.stringify(ticket, null, 2));
 
-  if (last) console.error('Its last run:', JSON.stringify(await call('GET', `/tickets/${ticketId}/runs/${last.id}`), null, 2));
+  if (!last) return;
+
+  const run = await call('GET', `/tickets/${ticketId}/runs/${last.id}`);
+
+  console.error('Its last run:', JSON.stringify(run, null, 2));
 }
 
 const scenarios = { plan: planScenario, 'api-key': apiKeyScenario };
@@ -348,6 +364,13 @@ try {
   say('Passed');
   process.exit(0);
 } catch (err) {
-  await report(err).catch((other) => console.error('Could not read the ticket:', other));
+  console.error(err);
+
+  try {
+    if (ticketId) await reportTicket();
+  } catch (other) {
+    console.error('Could not read the ticket:', other);
+  }
+
   process.exit(1);
 }

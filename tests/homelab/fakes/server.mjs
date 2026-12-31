@@ -1,4 +1,4 @@
-// What both fakes share: the HTTP(S) server, JSON answers and the log the test reads.
+// NOTE: what both fakes share: the HTTP(S) server, JSON answers and the log the test reads
 import { createServer as createTlsServer } from 'https';
 import { buffer } from 'stream/consumers';
 import { createServer } from 'http';
@@ -8,7 +8,7 @@ const HTTPS_PORT = 443;
 
 export function sendJson(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json' });
-  res.end(body === undefined ? '' : JSON.stringify(body));
+  res.end(JSON.stringify(body));
 }
 
 export async function readJson(req) {
@@ -24,7 +24,7 @@ export function logLine(entry) {
 }
 
 // NOTE: a bug in a fake must show up as a 500 in the log, not as a request that never ends
-export function answerWith(handle, log) {
+function answerWith(handle, log) {
   return async (req, res) => {
     try {
       await handle(req, res);

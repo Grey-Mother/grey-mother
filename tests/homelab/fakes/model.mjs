@@ -1,11 +1,12 @@
-// A stand-in for api.anthropic.com whose model is a script: one shell command per station, which does
-// the station's real work, then a last message.
+// NOTE: api.anthropic.com for the test: one shell command per station, which does its real work, then a last message
 import { logLine, readJson, sendJson, serveTls } from './server.mjs';
 import { setTimeout } from 'timers/promises';
 import { randomUUID } from 'crypto';
 
 const MODEL = 'claude-opus-5-6';
 const MAX_LOGGED = 2_000;
+const CALLS = ['POST /v1/messages', 'GET /v1/models'];
+const MODELS = { data: [{ type: 'model', id: MODEL, display_name: 'Claude Opus 5.6', created_at: '2026-01-01T00:00:00Z' }], has_more: false };
 const NO_BODY = { type: 'error', error: { type: 'invalid_request_error', message: 'messages: Field required' } };
 const UNAUTHORIZED = { type: 'error', error: { type: 'authentication_error', message: 'invalid credentials' } };
 const NOT_FOUND = { type: 'error', error: { type: 'not_found_error', message: 'Not found' } };
@@ -13,7 +14,7 @@ const NOT_FOUND = { type: 'error', error: { type: 'not_found_error', message: 'N
 // NOTE: text the agent's own prompt has for one station only, whatever the ticket says
 const MARKERS = { plan: '_output/plan.json', build: 'DRAFT pull request', review: '_output/review.json' };
 
-/** The command of each station, run in the agent's workspace. `repository` is owner/name. */
+// NOTE: they run in the agent's workspace; `repository` is owner/name
 export function commandsFor(repository) {
   const name = repository.split('/')[1];
   // NOTE: curl and not gh, which would need far more of GitHub's GraphQL from the fake
@@ -42,6 +43,11 @@ echo '{"reviews":[{"repo":"${repository}","verdict":"approve","summary":"It adds
   return commands;
 }
 
+const isToolResult = ({ type }) => type === 'tool_result';
+const isToolUse = ({ type }) => type === 'tool_use';
+const isBuild = (station) => station === 'build';
+const isModelList = (call) => call === 'GET /v1/models';
+
 function stationOf(body) {
   const text = JSON.stringify(body);
   const [station] = Object.entries(MARKERS).find(([, marker]) => text.includes(marker)) ?? [];
@@ -50,16 +56,15 @@ function stationOf(body) {
 }
 
 function resultsOf({ messages = [] }) {
-  const results = messages.flatMap(({ content }) => (Array.isArray(content) ? content.filter(({ type }) => type === 'tool_result') : []));
+  const results = messages.flatMap(({ content }) => (Array.isArray(content) ? content.filter(isToolResult) : []));
 
   return results;
 }
 
-/** The content blocks of an answer in the events of the streaming API. */
 function toEvents({ content, stop_reason, ...message }) {
   const blocks = content.flatMap((block, index) => {
     const [start, delta] =
-      block.type === 'tool_use'
+      isToolUse(block)
         ? [{ ...block, input: {} }, { type: 'input_json_delta', partial_json: JSON.stringify(block.input) }]
         : [{ ...block, text: '' }, { type: 'text_delta', text: block.text }];
 
@@ -78,90 +83,98 @@ function toEvents({ content, stop_reason, ...message }) {
   ];
 }
 
-/**
- * `planToken` and `apiKey` are the only credentials it takes. `buildPauseMs` keeps a build waiting
- * for its first answer, so the test can restart the controller meanwhile. `log` gets an entry per request.
- */
+// NOTE: the names of the credentials a request has, never their values
+function credentialsOf({ planToken, apiKey }, { headers }) {
+  const known = { [planToken]: 'plan token', [apiKey]: 'api key' };
+  const sent = [headers.authorization?.replace(/^Bearer /, ''), headers['x-api-key']].filter(Boolean);
+  const names = sent.map((value) => known[value] ?? 'unknown');
+
+  return names;
+}
+
+// NOTE: Claude Code also asks for small things, such as a title, with no shell to offer
+function nextStep({ repository }, station, body) {
+  const shell = body.tools?.find(({ name }) => name.toLowerCase().endsWith('shell'));
+  const { length: results } = resultsOf(body);
+
+  if (!station || !shell || results) return { type: 'text', text: 'Done.' };
+
+  const id = `toolu_${randomUUID().replaceAll('-', '')}`;
+  const { [station]: command } = commandsFor(repository);
+
+  return { type: 'tool_use', id, name: shell.name, input: { command } };
+}
+
+function toMessage(step, model) {
+  const id = `msg_${randomUUID().replaceAll('-', '')}`;
+  const stop_reason = isToolUse(step) ? 'tool_use' : 'end_turn';
+
+  return { id, type: 'message', role: 'assistant', model, content: [step], stop_reason, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
+}
+
+function sendMessage(res, message, isStream) {
+  if (!isStream) {
+    sendJson(res, 200, message);
+
+    return;
+  }
+
+  const events = toEvents(message).map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(events.join(''));
+}
+
+async function answerMessages(settings, res, body, entry) {
+  const { model, stream, tools = [] } = body;
+  const station = stationOf(body);
+  const step = nextStep(settings, station, body);
+  const message = toMessage(step, model);
+  const results = JSON.stringify(resultsOf(body)).slice(0, MAX_LOGGED);
+
+  settings.log({ ...entry, status: 200, model, station, answer: step.type, tools: tools.length, results });
+
+  if (isToolUse(step) && isBuild(station)) await setTimeout(settings.buildPauseMs);
+
+  sendMessage(res, message, stream);
+}
+
+// NOTE: the agent asks with an empty body whether a gateway has this API, and counts on a 400
+function refusalOf(call, credentials, body) {
+  if (!CALLS.includes(call)) return { status: 404, answer: NOT_FOUND, unknown: true };
+
+  if (!credentials.length || credentials.includes('unknown')) return { status: 401, answer: UNAUTHORIZED };
+
+  if (!isModelList(call) && !body.messages) return { status: 400, answer: NO_BODY };
+
+  return undefined;
+}
+
+async function answer(settings, req, res) {
+  const { method } = req;
+  const { pathname: path } = new URL(req.url, 'https://api.anthropic.com');
+  const call = `${method} ${path}`;
+  const body = await readJson(req);
+  const credentials = credentialsOf(settings, req);
+  const entry = { method, path, credentials };
+  const refusal = refusalOf(call, credentials, body);
+
+  if (refusal) {
+    const { answer: refused, ...logged } = refusal;
+
+    settings.log({ ...entry, ...logged });
+    sendJson(res, refusal.status, refused);
+  } else if (isModelList(call)) {
+    settings.log({ ...entry, status: 200 });
+    sendJson(res, 200, MODELS);
+  } else {
+    await answerMessages(settings, res, body, entry);
+  }
+}
+
+// NOTE: `buildPauseMs` holds the first answer to a build back, so the test can restart the controller meanwhile
 export function createModel({ planToken, apiKey, repository, buildPauseMs = 0, log }) {
-  const commands = commandsFor(repository);
-
-  // NOTE: the names of the credentials a request has, never their values
-  function credentialsOf({ headers }) {
-    const sent = [headers.authorization?.replace(/^Bearer /, ''), headers['x-api-key']].filter(Boolean);
-    const names = sent.map((value) => ({ [planToken]: 'plan token', [apiKey]: 'api key' })[value] ?? 'unknown');
-
-    return names;
-  }
-
-  function nextStep(station, body) {
-    const shell = body.tools?.find(({ name }) => name.toLowerCase().endsWith('shell'));
-    const isDone = resultsOf(body).length > 0;
-
-    // NOTE: Claude Code also asks for small things, such as a title, with no shell to offer
-    if (!station || !shell || isDone) return { type: 'text', text: 'Done.' };
-
-    return { type: 'tool_use', id: `toolu_${randomUUID().replaceAll('-', '')}`, name: shell.name, input: { command: commands[station] } };
-  }
-
-  async function answerMessages(res, body, entry) {
-    const station = stationOf(body);
-    const step = nextStep(station, body);
-    const isCall = step.type === 'tool_use';
-    const message = {
-      id: `msg_${randomUUID().replaceAll('-', '')}`,
-      type: 'message',
-      role: 'assistant',
-      model: body.model,
-      content: [step],
-      stop_reason: isCall ? 'tool_use' : 'end_turn',
-      stop_sequence: null,
-      usage: { input_tokens: 10, output_tokens: 5 },
-    };
-    const results = JSON.stringify(resultsOf(body)).slice(0, MAX_LOGGED);
-
-    log({ ...entry, status: 200, model: body.model, station, answer: step.type, tools: body.tools?.length ?? 0, results });
-
-    if (isCall && station === 'build') await setTimeout(buildPauseMs);
-
-    if (!body.stream) {
-      sendJson(res, 200, message);
-
-      return;
-    }
-
-    const events = toEvents(message).map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-
-    res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(events.join(''));
-  }
-
-  async function handle(req, res) {
-    const { pathname } = new URL(req.url, 'https://api.anthropic.com');
-    const credentials = credentialsOf(req);
-    const call = `${req.method} ${pathname}`;
-    const entry = { method: req.method, path: pathname, credentials };
-    const isKnownCall = ['POST /v1/messages', 'GET /v1/models'].includes(call);
-    const refuse = (status, body, extra) => {
-      log({ ...entry, status, ...extra });
-      sendJson(res, status, body);
-    };
-
-    if (!isKnownCall) return refuse(404, NOT_FOUND, { unknown: true });
-
-    if (!credentials.length || credentials.includes('unknown')) return refuse(401, UNAUTHORIZED);
-
-    if (call === 'GET /v1/models') {
-      log({ ...entry, status: 200 });
-
-      return sendJson(res, 200, { data: [{ type: 'model', id: MODEL, display_name: 'Claude Opus 5.6', created_at: '2026-01-01T00:00:00Z' }], has_more: false });
-    }
-
-    const body = await readJson(req);
-
-    // NOTE: the agent asks with an empty body whether a gateway has this API, and counts on this answer
-    if (!body.messages) return refuse(400, NO_BODY);
-
-    return answerMessages(res, body, entry);
-  }
+  const settings = { planToken, apiKey, repository, buildPauseMs, log };
+  const handle = (req, res) => answer(settings, req, res);
 
   return { handle };
 }

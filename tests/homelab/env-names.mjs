@@ -1,14 +1,11 @@
-// Compares the env names Docker mode gave an agent's container with those of the agent chart's Job
-// template, so the two ways to start an agent stay the same. Names only, never a value.
+// NOTE: keeps the two ways to start an agent the same: Docker mode and the agent chart's Job template; names only, never a value
 
-// The containers of a run that the Job template has too.
 export const ROLES = ['prepare', 'agent'];
 
 const CONTAINER = new RegExp(`^\\s*- name: (${ROLES.join('|')})\\s*$`);
 const END_OF_ENV = /^\s*(envFrom|volumeMounts|resources|securityContext):/;
 const NAME = /^\s*- (?:\{ )?name: ([A-Z][A-Z0-9_]*)/;
 
-/** The env names of each container in a rendered Job template: `{ prepare: [...], agent: [...] }`. */
 export function namesInTemplate(manifest) {
   const names = Object.fromEntries(ROLES.map((role) => [role, []]));
   let role;
@@ -34,7 +31,7 @@ export function namesInTemplate(manifest) {
   return names;
 }
 
-/** The names in `env` ("NAME=value" entries) that are not in `imageEnv`, the image's own. */
+// NOTE: Docker lists the image's own variables with the container's, as NAME=value
 export function ownNames(env, imageEnv) {
   const namesOf = (entries) => entries.map((entry) => entry.split('=', 1)[0]);
   const fromImage = new Set(namesOf(imageEnv));
@@ -43,7 +40,7 @@ export function ownNames(env, imageEnv) {
   return names;
 }
 
-/** What is wrong with the names of one container. `excused` are required ones that may be missing. */
+// NOTE: `excused` are required names that may be missing
 export function differences({ names, required, allowed, excused = [] }) {
   const missing = required.filter((name) => !names.includes(name) && !excused.includes(name));
   const extra = names.filter((name) => !allowed.includes(name));

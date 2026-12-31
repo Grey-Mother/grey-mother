@@ -12,7 +12,7 @@ HOST_CHAIN=FORGE-AGENTS-HOST
 # The private ranges the agent's Helm chart keeps its pods away from.
 PRIVATE_RANGES='10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10'
 # Holds the ID of the boot the rules were applied in. Rules are gone after a reboot and this file is
-# not, so the controller compares the two before it starts any agent.
+# not, so the controller compares the two, before it starts and while it runs.
 MARKER=/run/forge-firewall/boot-id
 BOOT_ID=/proc/sys/kernel/random/boot_id
 
@@ -71,14 +71,19 @@ rules() {
 # Each restore is one transaction, so no traffic passes while the rules are replaced.
 apply() {
   found=false
+  refusals=
   for variant in iptables-nft iptables-legacy; do
-    "$variant" -w -S DOCKER-USER > /dev/null 2>&1 || continue
+    if ! refusal="$("$variant" -w -S DOCKER-USER 2>&1 > /dev/null)"; then
+      refusals="$refusals $variant: $refusal"
+      continue
+    fi
     rules "$variant" | "$variant-restore" -w --noflush || return 1
     found=true
   done
   if [ "$found" = false ]; then
     log 'No agent will start: neither iptables-nft nor iptables-legacy has the chain DOCKER-USER.'
     log 'Docker must run on this machine with its iptables firewall, not with the nftables one.'
+    log "They said:$refusals"
     return 1
   fi
 }
@@ -95,7 +100,8 @@ while true; do
   if apply; then
     if ! is_applied; then
       cat "$BOOT_ID" > "$MARKER"
-      log 'The rules are in place.'
+      servers="$(dns_servers | tr '\n' ' ')"
+      log "The rules are in place. DNS servers agents may ask directly: ${servers:-none}"
     fi
   else
     rm -f "$MARKER"

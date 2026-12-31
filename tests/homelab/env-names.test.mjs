@@ -1,4 +1,3 @@
-// The comparison of the env names Docker mode sets with those of the Job template.
 import { differences, namesInTemplate, ownNames } from './env-names.mjs';
 import { describe, it } from 'node:test';
 import assert from 'assert/strict';

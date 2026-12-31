@@ -91,8 +91,7 @@ if [ "$images" = main ]; then
   cp "$work/forge-main/chart/forge/pipeline.yaml" pipeline.yaml
   agent_chart="$work/agent-main/chart/agent"
 else
-  version="$(awk '$1 == "-" && $2 == "name:" { found = ($3 == "agent") }
-    found && $1 == "version:" { print $2; exit }' "$root/chart/grey-mother/Chart.yaml")"
+  version="$(sed -n 's|.*/agent/tags:v||p' compose.yaml)"
   helm pull oci://ghcr.io/grey-mother/charts/agent --version "$version" --untar --untardir "$work/charts"
   agent_chart="$work/charts/agent"
 fi
@@ -143,6 +142,10 @@ for name in GITHUB_ORG POSTGRES_PASSWORD CONTROLLER_TOKEN AI_CREDENTIALS_KEY DOC
     fail "Compose accepts a .env without $name"
   fi
   grep -q "$name" <<< "$output" || fail "Compose does not name the missing $name: $output"
+done
+
+for model in $(awk '$1 == "model:" { print $2 }' pipeline.yaml | sort -u); do
+  grep -qx "  - model_name: $model" litellm/config.yaml || fail "litellm/config.yaml has no $model, which pipeline.yaml names"
 done
 
 holds '.services | has("litellm") | not' || fail 'LiteLLM is there without its profile'

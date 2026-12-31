@@ -10,6 +10,8 @@ LAN_HOST=10.99.0.2
 # The one port agents may use on public addresses, so only the address can be why this is refused.
 LAN_URL="http://$LAN_HOST:443/"
 PUBLIC_URL=https://example.com/
+# The same host on a port agents may not use.
+PLAIN_URL=http://example.com/
 
 image="$(docker compose config --format json | jq -r .services.firewall.image)"
 # This machine's own address in the agents' network.
@@ -82,9 +84,11 @@ docker run --rm --network host --cap-add NET_ADMIN "$image" sh -c '
   true'
 must_reach "$LAN_URL" 'without the rules'
 must_reach "$machine_url" 'without the rules'
+must_reach "$PLAIN_URL" 'without the rules'
 
 docker compose up -d --wait firewall
 must_not_reach "$LAN_URL"
 must_not_reach "$machine_url"
+must_not_reach "$PLAIN_URL"
 must_reach http://forge:3000/health 'with the rules'
 must_reach "$PUBLIC_URL" 'with the rules'

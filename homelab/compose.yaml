@@ -84,8 +84,9 @@ services:
       test:
         - CMD
         - node
+        - --input-type=module
         - -e
-        - "fetch('http://127.0.0.1:3000/health').then(({ ok }) => process.exit(ok ? 0 : 1), () => process.exit(1))"
+        - "const { ok } = await fetch('http://127.0.0.1:3000/health'); process.exit(ok ? 0 : 1)"
       interval: 5s
       timeout: 5s
       retries: 24
@@ -141,15 +142,22 @@ services:
     # Not root, but the socket's group gives it the same power over this machine.
     group_add: ['${DOCKER_GID:?set it in .env}']
     # After a reboot Docker starts the containers in no fixed order, so the controller itself waits
-    # until the firewall is in place for this boot.
+    # until the firewall is in place for this boot. When it is lost later, the controller stops, and
+    # Docker starts it again to wait here. Node takes over this shell's process, so $$ is node's.
     entrypoint:
       - sh
       - -c
       - |
-        until [ "$$(cat /run/forge-firewall/boot-id 2>/dev/null)" = "$$(cat /proc/sys/kernel/random/boot_id)" ]; do
+        in_place() {
+          [ "$$(cat /run/forge-firewall/boot-id 2>/dev/null)" = "$$(cat /proc/sys/kernel/random/boot_id)" ]
+        }
+        until in_place; do
           echo 'Waiting for the firewall'
           sleep 2
         done
+        while sleep 2; do
+          in_place || { echo 'The firewall is not in place any more: stopping'; kill -TERM $$$$; }
+        done &
         exec node dist/index.js
     environment:
       RUN_QUEUE: poll

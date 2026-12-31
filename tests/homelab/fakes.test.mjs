@@ -1,162 +1,138 @@
-// The two fakes of the end-to-end test, with plain git and HTTP, and the scripted agent's commands.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
-import { createServer as createTlsServer } from 'https';
-import { afterEach, beforeEach, describe, it } from 'node:test';
-import { createSign, generateKeyPairSync } from 'crypto';
+// NOTE: the two fakes of the end-to-end test, with plain git and HTTP, and the scripted agent's commands
+import { BRANCH, REPOSITORY, ask, call, createJwt, createKeys, git, openDraft, pushFile, remote } from '../utils/fake-github.mjs';
+import { afterEach, before, beforeEach, describe, it } from 'node:test';
+import { startGitHub, stopGitHub } from '../utils/fake-github.mjs';
 import { commandsFor, createModel } from './fakes/model.mjs';
+import { mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { createServer as createTlsServer } from 'https';
 import { execFile, execFileSync } from 'child_process';
-import { createGitHub } from './fakes/github.mjs';
 import { serveLocally } from './fakes/server.mjs';
 import assert from 'assert/strict';
 import { promisify } from 'util';
-import { tmpdir } from 'os';
 import { join } from 'path';
 
-const run = promisify(execFile);
-const REPOSITORY = 'forge-e2e/hello';
-
 describe('the fake GitHub', () => {
-  const APP_ID = '123456';
-  const BRANCH = 'agent/a-ticket';
-  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const { privateKey: otherKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const PULLS = `/repos/${REPOSITORY}/pulls`;
+  const NOT_FOUND = { status: 404, body: { message: 'Not Found' } };
+  const NOT_MERGEABLE = { status: 405, body: { message: 'Pull Request is not mergeable' } };
+  const MARK_READY = 'mutation ($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId } }';
 
+  let keys;
   let github;
-  let server;
-  let dir;
-  let url;
-  let log;
-  let token;
 
-  function jwt(key = privateKey, appId = APP_ID) {
-    const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
-    const unsigned = `${encode({ alg: 'RS256', typ: 'JWT' })}.${encode({ iss: appId, exp: Math.floor(Date.now() / 1_000) + 60 })}`;
-    const signature = createSign('RSA-SHA256').update(unsigned).sign(key, 'base64url');
+  const mainLog = async () => {
+    await git(github, '-C', 'hello', 'fetch', '--quiet', 'origin', 'main');
 
-    return `${unsigned}.${signature}`;
-  }
+    const log = await git(github, '-C', 'hello', 'log', '--format=%s', 'origin/main');
 
-  async function call(method, path, body, bearer = token) {
-    const res = await fetch(`${url}${path}`, { method, headers: { Authorization: `Bearer ${bearer}` }, body: body && JSON.stringify(body) });
-    const text = await res.text();
-    const parsed = text ? JSON.parse(text) : undefined;
+    return log;
+  };
 
-    return { status: res.status, body: parsed };
-  }
-
-  // NOTE: with a home of its own, so no setting of this machine takes part
-  async function git(...args) {
-    const { stdout } = await run('git', args, {
-      cwd: dir,
-      env: { PATH: process.env.PATH, HOME: dir, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1' },
-    });
-
-    return stdout.trim();
-  }
-
-  const remote = (password) => `${url.replace('http://', `http://x-access-token:${password}@`)}/${REPOSITORY}.git`;
-
-  async function pushFile(name) {
-    writeFileSync(join(dir, 'hello', name), 'Hello\n');
-    await git('-C', 'hello', 'add', name);
-    await git('-C', 'hello', 'commit', '--quiet', '-m', `feat: add ${name}`);
-    await git('-C', 'hello', 'push', '--quiet', 'origin', `HEAD:${BRANCH}`);
-
-    const sha = await git('-C', 'hello', 'rev-parse', 'HEAD');
-
-    return sha;
-  }
-
-  async function openDraft() {
-    await git('clone', '--quiet', remote(token), 'hello');
-
-    const sha = await pushFile('hello.txt');
-    const { status, body } = await call('POST', `/repos/${REPOSITORY}/pulls`, { title: 'feat: hello', head: BRANCH, base: 'main', draft: true });
-
-    assert.equal(status, 201);
-
-    return { sha, pull: body };
-  }
-
-  async function ask(query, variables) {
-    const { body } = await call('POST', '/graphql', { query, variables });
-
-    return body;
-  }
+  before(() => {
+    keys = createKeys();
+  });
 
   beforeEach(async () => {
-    log = [];
-    dir = mkdtempSync(join(tmpdir(), 'fakes-'));
-    github = createGitHub({ appId: APP_ID, publicKey: publicKey.export({ type: 'spki', format: 'pem' }), repositories: [REPOSITORY], log: (entry) => log.push(entry) });
-    server = await serveLocally(github.handle, (entry) => log.push(entry));
-    url = `http://127.0.0.1:${server.address().port}`;
-    await git('config', '--global', 'user.name', 'test');
-    await git('config', '--global', 'user.email', 'test@example.com');
-
-    const { body } = await call('POST', '/app/installations/7/access_tokens', { repositories: ['hello'], permissions: { contents: 'write' } }, jwt());
-
-    token = body.token;
+    github = await startGitHub(keys);
   });
 
-  afterEach(() => {
-    server.close();
-    server.closeAllConnections();
-    for (const path of [dir, github.root]) rmSync(path, { recursive: true, force: true });
-  });
+  afterEach(() => stopGitHub(github));
 
-  it('takes a change from clone to squash merge', async () => {
-    const { sha, pull } = await openDraft();
+  it('opens a draft pull request, finds it by its branch, and takes a change of it', async () => {
+    const { sha, pull } = await openDraft(github);
+    const head = encodeURIComponent(`forge-e2e:${BRANCH}`);
+    const listed = await call(github, 'GET', `${PULLS}?head=${head}&state=all&per_page=100`);
 
-    assert.deepEqual([pull.number, pull.draft, pull.head.sha, pull.html_url], [1, true, sha, `https://github.com/${REPOSITORY}/pull/1`]);
-
-    const listed = await call('GET', `/repos/${REPOSITORY}/pulls?head=${encodeURIComponent(`forge-e2e:${BRANCH}`)}&state=all&per_page=100`);
-
+    assert.deepEqual(pull, {
+      number: 1,
+      node_id: `PR_${REPOSITORY}#1`,
+      html_url: `https://github.com/${REPOSITORY}/pull/1`,
+      title: 'feat: hello',
+      body: '',
+      draft: true,
+      state: 'open',
+      merged: false,
+      merged_at: null,
+      merged_by: null,
+      user: { login: 'forge-e2e[bot]' },
+      head: { ref: BRANCH, sha, repo: { full_name: REPOSITORY } },
+      base: { ref: 'main', repo: { full_name: REPOSITORY } },
+    });
     assert.deepEqual(listed, { status: 200, body: [pull] });
 
-    const review = await call('POST', `/repos/${REPOSITORY}/pulls/1/reviews`, { event: 'COMMENT', body: 'Fine.' });
-    const reviews = await call('GET', `/repos/${REPOSITORY}/pulls/1/reviews?per_page=100&page=1`);
+    const changed = await call(github, 'PATCH', `${PULLS}/1`, { state: 'closed' });
+    const open = await call(github, 'GET', PULLS);
 
-    assert.equal(review.body.user.login, 'forge-e2e[bot]');
-    assert.deepEqual(reviews.body, [review.body]);
+    assert.deepEqual(changed, { status: 200, body: { ...pull, state: 'closed' } });
+    assert.deepEqual(open, { status: 200, body: [] });
+  });
 
-    const asDraft = await call('PUT', `/repos/${REPOSITORY}/pulls/1/merge`, { merge_method: 'squash', commit_title: 'feat: hello (#1)', sha });
+  it('refuses a pull request of a branch that was not pushed', async () => {
+    const answer = await call(github, 'POST', PULLS, { title: 'feat: hello', head: 'none', base: 'main' });
 
-    assert.equal(asDraft.status, 405);
+    assert.deepEqual(answer, { status: 422, body: { message: 'Validation Failed: no branch none' } });
+  });
 
-    await ask('mutation ($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId } }', { id: pull.node_id });
+  it('keeps the reviews of a pull request', async () => {
+    const { sha } = await openDraft(github);
+    const review = await call(github, 'POST', `${PULLS}/1/reviews`, { event: 'COMMENT', body: 'Fine.' });
+    const reviews = await call(github, 'GET', `${PULLS}/1/reviews?per_page=100&page=1`);
+    const { submitted_at, ...rest } = review.body;
 
-    const merged = await call('PUT', `/repos/${REPOSITORY}/pulls/1/merge`, { merge_method: 'squash', commit_title: 'feat: hello (#1)', sha });
-    const after = await call('GET', `/repos/${REPOSITORY}/pulls/1`);
+    assert.deepEqual(rest, {
+      id: 1,
+      user: { login: 'forge-e2e[bot]' },
+      body: 'Fine.',
+      state: 'COMMENTED',
+      commit_id: sha,
+      html_url: `https://github.com/${REPOSITORY}/pull/1#pullrequestreview-1`,
+    });
+    assert.ok(Date.parse(submitted_at));
+    assert.deepEqual(reviews, { status: 200, body: [review.body] });
+  });
 
-    assert.equal(merged.status, 200);
-    assert.deepEqual([after.body.state, after.body.merged, after.body.head.sha], ['closed', true, sha]);
+  it('squash merges a pull request that is no draft, once', async () => {
+    const { sha, pull } = await openDraft(github);
+    const request = { merge_method: 'squash', commit_title: 'feat: hello (#1)', sha };
+    const asDraft = await call(github, 'PUT', `${PULLS}/1/merge`, request);
 
-    await git('-C', 'hello', 'fetch', '--quiet', 'origin', 'main', 'pull/1/head');
+    assert.deepEqual(asDraft, NOT_MERGEABLE);
+    await ask(github, MARK_READY, { id: pull.node_id });
 
-    assert.equal(await git('-C', 'hello', 'log', '--format=%s', 'origin/main'), 'feat: hello (#1)\nchore: start');
-    assert.equal(await git('-C', 'hello', 'show', 'origin/main:hello.txt'), 'Hello');
+    const merged = await call(github, 'PUT', `${PULLS}/1/merge`, request);
+    const again = await call(github, 'PUT', `${PULLS}/1/merge`, request);
+    const { body } = await call(github, 'GET', `${PULLS}/1`);
+    const log = await mainLog();
+    const file = await git(github, '-C', 'hello', 'show', 'origin/main:hello.txt');
+    const commit = await git(github, '-C', 'hello', 'rev-parse', 'origin/main');
+
+    assert.deepEqual(merged, { status: 200, body: { sha: commit, merged: true, message: 'Pull Request successfully merged' } });
+    assert.deepEqual(again, NOT_MERGEABLE);
+    assert.deepEqual([body.state, body.merged, body.head.sha], ['closed', true, sha]);
+    assert.deepEqual([log, file], ['feat: hello (#1)\nchore: start', 'Hello']);
+    await git(github, '-C', 'hello', 'fetch', '--quiet', 'origin', 'pull/1/head');
   });
 
   it('refuses to merge a commit that is no longer the head', async () => {
-    const { sha, pull } = await openDraft();
+    const { sha, pull } = await openDraft(github);
 
-    await ask('mutation { markPullRequestReadyForReview }', { id: pull.node_id });
+    await ask(github, MARK_READY, { id: pull.node_id });
 
-    const newer = await pushFile('more.txt');
-    const { body } = await call('GET', `/repos/${REPOSITORY}/pulls/1`);
-    const merge = await call('PUT', `/repos/${REPOSITORY}/pulls/1/merge`, { sha });
+    const newer = await pushFile(github, 'more.txt');
+    const { body } = await call(github, 'GET', `${PULLS}/1`);
+    const merge = await call(github, 'PUT', `${PULLS}/1/merge`, { sha });
+    const log = await mainLog();
 
     assert.equal(body.head.sha, newer);
-    assert.equal(merge.status, 409);
-    await git('-C', 'hello', 'fetch', '--quiet', 'origin', 'main');
-    assert.equal(await git('-C', 'hello', 'log', '--format=%s', 'origin/main'), 'chore: start');
+    assert.deepEqual(merge, { status: 409, body: { message: 'Head branch was modified. Review and try the merge again.' } });
+    assert.equal(log, 'chore: start');
   });
 
   it("answers forge's queries for checks and reviews", async () => {
-    const { sha } = await openDraft();
+    const { sha } = await openDraft(github);
     const variables = { owner: 'forge-e2e', name: 'hello', number: 1 };
-    const checks = await ask('query { statusCheckRollup }', variables);
-    const reviews = await ask('query { latestOpinionatedReviews }', variables);
+    const checks = await ask(github, 'query { statusCheckRollup }', variables);
+    const reviews = await ask(github, 'query { latestOpinionatedReviews }', variables);
     const { state, isDraft, commits } = checks.data.repository.pullRequest;
     const [{ commit }] = commits.nodes;
 
@@ -176,95 +152,125 @@ describe('the fake GitHub', () => {
   });
 
   it('gives a file as it is, and 404 for one that is not there', async () => {
-    const res = await fetch(`${url}/repos/${REPOSITORY}/contents/README.md?ref=main`, { headers: { Authorization: `Bearer ${token}` } });
-    const missing = await call('GET', `/repos/${REPOSITORY}/contents/none.md?ref=main`);
+    const res = await fetch(`${github.url}/repos/${REPOSITORY}/contents/README.md?ref=main`, { headers: { Authorization: `Bearer ${github.token}` } });
+    const text = await res.text();
+    const missing = await call(github, 'GET', `/repos/${REPOSITORY}/contents/none.md?ref=main`);
 
-    assert.equal(await res.text(), `# ${REPOSITORY}`);
-    assert.equal(missing.status, 404);
+    assert.deepEqual([res.status, text], [200, `# ${REPOSITORY}`]);
+    assert.deepEqual(missing, NOT_FOUND);
+  });
+
+  it('lists its one repository, which has no releases', async () => {
+    const { status, body } = await call(github, 'GET', '/installation/repositories');
+    const releases = await call(github, 'GET', `/repos/${REPOSITORY}/releases`);
+    const [{ full_name, default_branch, archived }] = body.repositories;
+
+    assert.deepEqual([status, body.total_count, full_name, default_branch, archived], [200, 1, REPOSITORY, 'main', false]);
+    assert.deepEqual(releases, { status: 200, body: [] });
   });
 
   const refused = [
     { name: 'a token it did not make', path: '/installation/repositories', bearer: () => 'ghs_other' },
-    { name: 'a JWT of another key', path: '/app', bearer: () => jwt(otherKey) },
-    { name: 'a JWT of another App', path: '/app', bearer: () => jwt(privateKey, '654321') },
+    { name: 'a JWT of another key', path: '/app', bearer: () => createJwt(createKeys().privateKey) },
+    { name: 'a JWT of another App', path: '/app', bearer: () => createJwt(keys.privateKey, '654321') },
   ];
 
   for (const { name, path, bearer } of refused) {
     it(`refuses ${name}`, async () => {
-      assert.deepEqual(await call('GET', path, undefined, bearer()), { status: 401, body: { message: 'Bad credentials' } });
+      const answer = await call(github, 'GET', path, undefined, bearer());
+
+      assert.deepEqual(answer, { status: 401, body: { message: 'Bad credentials' } });
     });
   }
 
   it('refuses a clone with a token it did not make, and with one that was revoked', async () => {
-    await assert.rejects(git('clone', '--quiet', remote('ghs_other'), 'other'), /Authentication failed/);
-    await call('DELETE', '/installation/token');
-    await assert.rejects(git('clone', '--quiet', remote(token), 'revoked'), /Authentication failed/);
+    await assert.rejects(git(github, 'clone', '--quiet', remote(github, 'ghs_other'), 'other'), /Authentication failed/);
+    await call(github, 'DELETE', '/installation/token');
+    await assert.rejects(git(github, 'clone', '--quiet', remote(github), 'revoked'), /Authentication failed/);
   });
 
-  it('does not know an organization without the App', async () => {
-    assert.equal((await call('GET', '/orgs/forge-e2e/installation', undefined, jwt())).status, 200);
-    assert.equal((await call('GET', '/orgs/other/installation', undefined, jwt())).status, 404);
+  it('knows only the organization that has the App', async () => {
+    const jwt = createJwt(keys.privateKey);
+    const own = await call(github, 'GET', '/orgs/forge-e2e/installation', undefined, jwt);
+    const other = await call(github, 'GET', '/orgs/other/installation', undefined, jwt);
+
+    assert.deepEqual([own, other], [{ status: 200, body: { id: 7 } }, NOT_FOUND]);
   });
 
   it('answers 404 to a call it does not know, and logs it', async () => {
-    const { status } = await call('GET', '/rate_limit');
+    const answer = await call(github, 'GET', '/rate_limit');
+    const logged = github.log.filter(({ unknown }) => unknown);
 
-    assert.equal(status, 404);
-    assert.deepEqual(log.filter(({ unknown }) => unknown), [{ method: 'GET', path: '/rate_limit', status: 404, unknown: true }]);
+    assert.deepEqual(answer, NOT_FOUND);
+    assert.deepEqual(logged, [{ method: 'GET', path: '/rate_limit', status: 404, unknown: true }]);
   });
 
-  it("takes the scripted agent's own commands", async () => {
+  describe("with the scripted agent's own commands", () => {
+    const run = promisify(execFile);
     const commands = commandsFor(REPOSITORY);
-    const key = join(dir, 'tls.key');
-    const cert = join(dir, 'tls.crt');
 
-    execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=fakes', '-keyout', key, '-out', cert], { stdio: 'ignore' });
+    let tls;
+    let work;
 
-    const tls = createTlsServer({ key: readFileSync(key), cert: readFileSync(cert) }, github.handle);
+    const output = (name) => JSON.parse(readFileSync(join(work, '_output', name), 'utf8'));
 
-    await new Promise((resolve) => tls.listen(0, '127.0.0.1', resolve));
+    async function execute(command) {
+      const env = { PATH: process.env.PATH, HOME: github.dir, GH_TOKEN: github.token, GIT_CONFIG_NOSYSTEM: '1' };
 
-    // NOTE: the commands name the real addresses, and curl's own settings lead them here
-    writeFileSync(join(dir, '.curlrc'), `insecure\nconnect-to = "api.github.com:443:127.0.0.1:${tls.address().port}"\n`);
+      await run('bash', ['-c', command], { cwd: work, env });
+    }
 
-    const work = join(dir, 'workspace');
-    const execute = (command) => run('bash', ['-c', command], { cwd: work, env: { PATH: process.env.PATH, HOME: dir, GH_TOKEN: token, GIT_CONFIG_NOSYSTEM: '1' } });
+    // NOTE: the commands name the real addresses, and curl's own settings lead them to this server
+    beforeEach(async () => {
+      const key = join(github.dir, 'tls.key');
+      const cert = join(github.dir, 'tls.crt');
 
-    try {
+      execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=fakes', '-keyout', key, '-out', cert], { stdio: 'ignore' });
+      tls = createTlsServer({ key: readFileSync(key), cert: readFileSync(cert) }, github.handle);
+      await new Promise((resolve) => tls.listen(0, '127.0.0.1', resolve));
+      writeFileSync(join(github.dir, '.curlrc'), `insecure\nconnect-to = "api.github.com:443:127.0.0.1:${tls.address().port}"\n`);
+      work = join(github.dir, 'workspace');
       mkdirSync(join(work, '_input'), { recursive: true });
+    });
+
+    afterEach(() => {
+      tls.close();
+      tls.closeAllConnections();
+    });
+
+    it('plans', async () => {
       await execute(commands.plan);
+      assert.deepEqual(output('plan.json'), { title: 'Say hello', repositories: [REPOSITORY] });
+    });
 
-      const plan = JSON.parse(readFileSync(join(work, '_output/plan.json'), 'utf8'));
-
-      assert.deepEqual(plan, { title: 'Say hello', repositories: [REPOSITORY] });
-
-      await git('clone', '--quiet', remote(token), 'workspace/hello');
-      await git('-C', 'workspace/hello', 'switch', '--quiet', '--create', BRANCH);
+    it('builds, then reviews the pull request that made', async () => {
+      await git(github, 'clone', '--quiet', remote(github), 'workspace/hello');
+      await git(github, '-C', 'workspace/hello', 'switch', '--quiet', '--create', BRANCH);
       await execute(commands.build);
 
-      const { body: pull } = await call('GET', `/repos/${REPOSITORY}/pulls/1`);
+      const { body: pull } = await call(github, 'GET', `${PULLS}/1`);
+      const sha = await git(github, '-C', 'workspace/hello', 'rev-parse', 'HEAD');
 
-      assert.deepEqual([pull.draft, pull.head.ref, pull.head.sha], [true, BRANCH, await git('-C', 'workspace/hello', 'rev-parse', 'HEAD')]);
-
+      assert.deepEqual([pull.draft, pull.head.ref, pull.head.sha], [true, BRANCH, sha]);
       writeFileSync(join(work, '_input/pull-requests.json'), JSON.stringify([{ repository: REPOSITORY, number: 1 }]));
       await execute(commands.review);
 
-      const { body: reviews } = await call('GET', `/repos/${REPOSITORY}/pulls/1/reviews`);
-      const verdicts = JSON.parse(readFileSync(join(work, '_output/review.json'), 'utf8'));
+      const { body: reviews } = await call(github, 'GET', `${PULLS}/1/reviews`);
+      const verdicts = output('review.json').reviews.map(({ repo, verdict }) => [repo, verdict]);
 
-      assert.equal(reviews.length, 1);
-      assert.deepEqual(verdicts.reviews.map(({ repo, verdict }) => [repo, verdict]), [[REPOSITORY, 'approve']]);
-    } finally {
-      tls.close();
-      tls.closeAllConnections();
-    }
+      assert.deepEqual(reviews.map(({ state }) => state), ['COMMENTED']);
+      assert.deepEqual(verdicts, [[REPOSITORY, 'approve']]);
+    });
   });
 });
 
 describe('the fake model', () => {
+  const REPOSITORY = 'forge-e2e/hello';
   const PLAN_TOKEN = 'sk-ant-oat01-made-up';
   const API_KEY = 'sk-ant-api03-made-up';
   const SHELL = { name: 'mcp__opencode__shell' };
+  const REFUSED = { type: 'error', error: { type: 'authentication_error', message: 'invalid credentials' } };
+  const UNKNOWN = { type: 'error', error: { type: 'not_found_error', message: 'Not found' } };
 
   let server;
   let url;
@@ -282,6 +288,8 @@ describe('the fake model', () => {
       .split('\n')
       .filter((line) => line.startsWith('data: '))
       .map((line) => JSON.parse(line.slice(6)));
+
+  const firstOf = (events, wanted) => events.find(({ type }) => type === wanted);
 
   beforeEach(async () => {
     log = [];
@@ -308,18 +316,18 @@ describe('the fake model', () => {
       const question = { role: 'user', content: prompt };
       const request = { model: 'claude-opus-5-6', stream: true, tools: [{ name: 'read' }, SHELL], messages: [question] };
       const events = eventsOf((await ask(request)).text);
-      const call = events.find(({ type }) => type === 'content_block_start').content_block;
-      const { delta: input } = events.find(({ type }) => type === 'content_block_delta');
+      const call = firstOf(events, 'content_block_start').content_block;
+      const { delta: input } = firstOf(events, 'content_block_delta');
 
       assert.deepEqual([call.type, call.name], ['tool_use', SHELL.name]);
       assert.deepEqual(JSON.parse(input.partial_json), { command: commandsFor(REPOSITORY)[station] });
-      assert.equal(events.find(({ type }) => type === 'message_delta').delta.stop_reason, 'tool_use');
+      assert.equal(firstOf(events, 'message_delta').delta.stop_reason, 'tool_use');
 
       const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: call.id, content: 'ok' }] };
       const last = eventsOf((await ask({ ...request, messages: [question, result] })).text);
 
-      assert.equal(last.find(({ type }) => type === 'content_block_delta').delta.text, 'Done.');
-      assert.equal(last.find(({ type }) => type === 'message_delta').delta.stop_reason, 'end_turn');
+      assert.equal(firstOf(last, 'content_block_delta').delta.text, 'Done.');
+      assert.equal(firstOf(last, 'message_delta').delta.stop_reason, 'end_turn');
       assert.deepEqual(
         log.map(({ station: logged, credentials, answer }) => [logged, credentials, answer]),
         [
@@ -339,9 +347,9 @@ describe('the fake model', () => {
 
   it("gives the agent's check of a gateway the answer it counts on", async () => {
     const { status, text } = await ask({}, { 'x-api-key': API_KEY });
-    const { type, error } = JSON.parse(text);
+    const body = JSON.parse(text);
 
-    assert.deepEqual([status, type, error.type], [400, 'error', 'invalid_request_error']);
+    assert.deepEqual({ status, body }, { status: 400, body: { type: 'error', error: { type: 'invalid_request_error', message: 'messages: Field required' } } });
   });
 
   it('lists its model for the API key', async () => {
@@ -353,16 +361,16 @@ describe('the fake model', () => {
   });
 
   const refused = [
-    { name: 'a request without a credential', headers: {}, status: 401, logged: { credentials: [] } },
-    { name: 'an unknown credential', headers: { 'x-api-key': 'sk-other' }, status: 401, logged: { credentials: ['unknown'] } },
-    { name: 'a call it does not know', path: '/v1/messages/count_tokens', status: 404, logged: { credentials: ['plan token'], unknown: true } },
+    { name: 'a request without a credential', headers: {}, status: 401, body: REFUSED, logged: { credentials: [] } },
+    { name: 'an unknown credential', headers: { 'x-api-key': 'sk-other' }, status: 401, body: REFUSED, logged: { credentials: ['unknown'] } },
+    { name: 'a call it does not know', path: '/v1/messages/count_tokens', status: 404, body: UNKNOWN, logged: { credentials: ['plan token'], unknown: true } },
   ];
 
-  for (const { name, headers, path, status, logged } of refused) {
+  for (const { name, headers, path, status, body, logged } of refused) {
     it(`refuses ${name}, and logs it without its value`, async () => {
       const answer = await ask({ messages: [] }, headers, path);
 
-      assert.equal(answer.status, status);
+      assert.deepEqual({ status: answer.status, body: JSON.parse(answer.text) }, { status, body });
       assert.deepEqual(log, [{ method: 'POST', path: path ?? '/v1/messages', status, ...logged }]);
     });
   }

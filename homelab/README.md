@@ -216,7 +216,7 @@ To restore it, with the same version of the bundle:
 
 ```bash
 docker compose stop forge forge-controller
-docker compose exec -T postgres pg_restore -U forge -d forge --clean --if-exists < forge.dump
+docker compose exec -T postgres pg_restore -U forge -d forge --single-transaction --clean --if-exists < forge.dump
 docker compose up -d
 ```
 
@@ -242,5 +242,5 @@ again. The firewall's rules stay until the next reboot and match nothing.
 | Compose stops with `bind source path does not exist` | A folder in `files/` is missing, or `DOCKER_FILES_DIR` is wrong |
 | `forge` or `forge-controller` cannot read a file of the GitHub App | Repeat the last command of step 2 |
 | `forge-controller` cannot reach Docker | The group of the socket changed. Run `stat -c %g /var/run/docker.sock` again, change `DOCKER_GID` and run `docker compose up -d` |
-| `firewall` is not healthy, and no agent starts | Its log says why. Docker set to its nftables firewall does not work here |
+| `firewall` is not healthy, and `forge-controller` waits for it, so no agent starts | Its log says why. Docker set to its nftables firewall does not work here |
 | Agents cannot look up names after this machine got another DNS server | `docker compose restart firewall` |
