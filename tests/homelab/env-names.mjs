@@ -27,8 +27,7 @@ function assertNamesFound(names) {
 }
 
 export function namesInTemplate(manifest) {
-  const entries = ROLES.map((role) => [role, []]);
-  const names = Object.fromEntries(entries);
+  const found = [];
   const lines = manifest.split('\n');
 
   let place = { isEnv: false };
@@ -37,8 +36,11 @@ export function namesInTemplate(manifest) {
     const [, name] = line.match(NAME) ?? [];
 
     place = placeOf(place, line);
-    if (place.isEnv && name) names[place.role].push(name);
+    if (place.isEnv && name) found.push({ role: place.role, name });
   }
+
+  const entries = ROLES.map((role) => [role, found.filter((one) => one.role === role).map(({ name }) => name)]);
+  const names = Object.fromEntries(entries);
 
   assertNamesFound(names);
 

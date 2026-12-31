@@ -91,9 +91,18 @@ export function start(machine, name, { args = [], settings = {} } = {}) {
   const env = { ...envOf(machine), ...settings };
   const child = spawn('sh', [path, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   const ended = new Promise((done) => child.on('close', done));
-  const running = { child, output: '', ended };
+  const printed = [];
+  const running = {
+    child,
+    ended,
+    get output() {
+      const text = printed.join('');
 
-  for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => (running.output += data));
+      return text;
+    },
+  };
+
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => printed.push(data));
   machine.children.push(child);
 
   return running;

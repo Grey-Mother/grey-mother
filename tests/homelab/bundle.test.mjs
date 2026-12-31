@@ -11,10 +11,10 @@ describe('homelab-bundle.sh', () => {
   let output;
 
   function bundle() {
-    const result = spawnSync('bash', [join(copy, 'scripts/homelab-bundle.sh'), output], {
-      env: { ...process.env, PATH: `${join(copy, 'bin')}:${process.env.PATH}` },
-      encoding: 'utf8',
-    });
+    const script = join(copy, 'scripts/homelab-bundle.sh');
+    const bin = join(copy, 'bin');
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    const result = spawnSync('bash', [script, output], { env, encoding: 'utf8' });
 
     return result;
   }
@@ -153,7 +153,7 @@ describe('homelab-bundle.sh', () => {
       const { status, stderr } = bundle();
       const made = existsSync(output) ? readdirSync(output) : [];
 
-      assert.notEqual(status, 0);
+      assert.equal(status, 1);
       assert.match(stderr, message);
       assert.deepEqual(made, []);
     });

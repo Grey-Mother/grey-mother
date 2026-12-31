@@ -22,7 +22,13 @@ export function createCopy() {
   const prefix = join(tmpdir(), 'homelab-bundle-');
   const copy = mkdtempSync(prefix);
 
-  for (const path of ['homelab', 'scripts', CHART]) cpSync(join(ROOT, path), join(copy, path), { recursive: true });
+  for (const path of ['homelab', 'scripts', CHART]) {
+    const from = join(ROOT, path);
+    const to = join(copy, path);
+
+    cpSync(from, to, { recursive: true });
+  }
+
   standInForHelm(copy, `mkdir -p "\${@: -1}/forge" && printf '${PIPELINE.trim()}\\n' > "\${@: -1}/forge/pipeline.yaml"`);
 
   return copy;

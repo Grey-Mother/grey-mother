@@ -86,7 +86,8 @@ function bearerOf({ headers: { authorization = '' } }) {
 function passwordOf({ headers: { authorization = '' } }) {
   const encoded = authorization.replace(/^Basic /, '');
   const credentials = Buffer.from(encoded, 'base64').toString();
-  const password = credentials.slice(credentials.indexOf(':') + 1);
+  const start = credentials.indexOf(':') + 1;
+  const password = credentials.slice(start);
 
   return password;
 }
@@ -191,7 +192,8 @@ function updatePull(github, pull, { body: { state = pull.state, title = pull.tit
   return { status: 200, body: view };
 }
 
-function postReview(_github, { repository, number, sha, reviews }, { body: { body = '', event = 'COMMENT' } }) {
+function postReview(github, pull, { body: { body = '', event = 'COMMENT' } }) {
+  const { repository, number, sha, reviews } = pull;
   const id = reviews.length + 1;
   const submitted_at = new Date().toISOString();
   const review = {
@@ -204,7 +206,7 @@ function postReview(_github, { repository, number, sha, reviews }, { body: { bod
     html_url: `https://github.com/${repository}/pull/${number}#pullrequestreview-${id}`,
   };
 
-  reviews.push(review);
+  savePull(github, pull, { reviews: [...reviews, review] });
 
   return { status: 200, body: review };
 }
@@ -308,7 +310,8 @@ function getApp({ owner }) {
 
 function mintToken({ repository, tokens }, _params, { body: { permissions = {} } }) {
   const token = `ghs_${randomUUID().replaceAll('-', '')}`;
-  const expires_at = new Date(Date.now() + TOKEN_TTL_MS).toISOString();
+  const expiry = Date.now() + TOKEN_TTL_MS;
+  const expires_at = new Date(expiry).toISOString();
 
   tokens.add(token);
 

@@ -14,20 +14,29 @@ describe('the workflows', () => {
 
   // NOTE: from the job's name to the next line with as little indentation
   function job(text, name) {
-    const [, body = ''] = text.match(new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)*)`, 'm')) ?? [];
+    const pattern = new RegExp(`^  ${name}:\\n((?:(?:    .*)?\\n)*)`, 'm');
+    const [, body = ''] = text.match(pattern) ?? [];
 
     return body;
   }
 
+  function read(name) {
+    const path = join(WORKFLOWS, name);
+    const text = readFileSync(path, 'utf8');
+
+    return text;
+  }
+
   before(() => {
-    release = readFileSync(join(WORKFLOWS, 'release-tag.yml'), 'utf8');
-    e2e = readFileSync(join(WORKFLOWS, 'homelab-e2e.yml'), 'utf8');
+    release = read('release-tag.yml');
+    e2e = read('homelab-e2e.yml');
   });
 
   it('release only after the end-to-end test passed', () => {
+    const gate = job(release, 'e2e');
     const body = job(release, 'release');
 
-    assert.match(job(release, 'e2e'), /^    uses: \.\/\.github\/workflows\/homelab-e2e\.yml$/m);
+    assert.match(gate, /^    uses: \.\/\.github\/workflows\/homelab-e2e\.yml$/m);
     assert.match(body, /^    needs: e2e$/m);
     // NOTE: with a condition of its own, the job could run although the test failed
     assert.doesNotMatch(body, /^    if:/m);
@@ -37,9 +46,11 @@ describe('the workflows', () => {
     const body = job(release, 'release');
     const bundle = body.indexOf('scripts/homelab-bundle.sh "$RUNNER_TEMP/homelab"');
     const publish = body.indexOf('- name: Publish the chart');
+    const isMade = isFound(bundle);
+    const isMadeFirst = bundle < publish;
 
-    assert.ok(isFound(bundle), 'The bundle is not made');
-    assert.ok(bundle < publish, 'The bundle is made after the chart is published');
+    assert.ok(isMade, 'The bundle is not made');
+    assert.ok(isMadeFirst, 'The bundle is made after the chart is published');
     assert.match(body, /gh release create (?:.*\\\n)*.*"\$RUNNER_TEMP\/homelab\/forge-homelab-\$\{TAG#v\}\.tar\.gz"/);
   });
 

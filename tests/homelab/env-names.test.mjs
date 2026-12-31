@@ -35,7 +35,9 @@ data:
 `;
 
   it('reads the names of each container', () => {
-    assert.deepEqual(namesInTemplate(TEMPLATE), {
+    const names = namesInTemplate(TEMPLATE);
+
+    assert.deepEqual(names, {
       prepare: ['RUN_ID', 'GITHUB_HOST'],
       agent: ['RUN_ID', 'LLM_API_KEY', 'RUN_CODE'],
     });
@@ -66,7 +68,9 @@ data:
 
   for (const { name, names, excused, problems } of cases) {
     it(name, () => {
-      assert.deepEqual(differences({ names, required, allowed, excused }), problems);
+      const found = differences({ names, required, allowed, excused });
+
+      assert.deepEqual(found, problems);
     });
   }
 });

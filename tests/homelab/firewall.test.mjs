@@ -9,6 +9,7 @@ import { join } from 'path';
 describe('the firewall', () => {
   const LIMIT_MS = 15_000;
   const POLL_MS = 50;
+  const RETRY = 'The rules could not be applied. Trying again in 10 seconds.\n';
 
   let machine;
 
@@ -21,6 +22,13 @@ describe('the firewall', () => {
       assert.ok(Date.now() < end, `not within ${LIMIT_MS} ms: ${holds}`);
       await setTimeout(POLL_MS);
     }
+  }
+
+  function isInPlace() {
+    const status = check(machine);
+    const isUp = existsSync(machine.marker) && isHealthy(status);
+
+    return isUp;
   }
 
   function readRules() {
@@ -45,7 +53,7 @@ describe('the firewall', () => {
     const agentRules = rules.filter((line) => line.startsWith('-A FORGE-AGENTS '));
     const jumps = rules.filter((line) => line.startsWith('-I '));
 
-    assert.match(running.output, /DNS servers agents may ask directly: 192\.168\.1\.1 9\.9\.9\.9/);
+    assert.equal(running.output, 'The rules are in place. DNS servers agents may ask directly: 192.168.1.1 9.9.9.9 \n');
     assert.deepEqual(agentRules, [
       '-A FORGE-AGENTS -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN',
       '-A FORGE-AGENTS -o forge-agents -j RETURN',
@@ -71,7 +79,7 @@ describe('the firewall', () => {
   it('is healthy for this boot only, and not once it stopped', async () => {
     const running = start(machine, 'firewall.sh');
 
-    await waitFor(() => existsSync(machine.marker) && isHealthy(check(machine)));
+    await waitFor(isInPlace);
     writeFileSync(machine.bootId, 'next-boot\n');
 
     const status = check(machine);
@@ -102,9 +110,20 @@ describe('the firewall', () => {
   });
 
   const failures = [
-    { name: 'Docker does not use iptables', stub: ['iptables-nft', NO_CHAIN], message: /iptables-nft: No chain by that name iptables-legacy: No chain/ },
-    { name: 'the rules are refused', stub: ['iptables-nft-restore', 'echo "Bad rule" >&2; exit 2'], message: /Bad rule/ },
-    { name: "iptables-legacy has no lock of this machine's", stub: ['iptables-legacy', HAS_CHAIN], message: /^No agent will start: Docker uses iptables-legacy here\. Set XTABLES_LOCK=\/xtables\.lock in \.env$/m },
+    {
+      name: 'Docker does not use iptables',
+      stub: ['iptables-nft', NO_CHAIN],
+      message: `No agent will start: neither iptables-nft nor iptables-legacy has the chain DOCKER-USER.
+Docker must run on this machine with its iptables firewall, not with the nftables one.
+They said: iptables-nft: No chain by that name iptables-legacy: No chain by that name
+`,
+    },
+    { name: 'the rules are refused', stub: ['iptables-nft-restore', 'cat > /dev/null; echo "Bad rule" >&2; exit 2'], message: 'Bad rule\n' },
+    {
+      name: "iptables-legacy has no lock of this machine's",
+      stub: ['iptables-legacy', HAS_CHAIN],
+      message: 'No agent will start: Docker uses iptables-legacy here. Set XTABLES_LOCK=/xtables.lock in .env\n',
+    },
   ];
 
   for (const { name, stub, message } of failures) {
@@ -119,8 +138,7 @@ describe('the firewall', () => {
       const status = check(machine);
       const output = running.output.replaceAll(machine.dir, '');
 
-      assert.match(output, message);
-      assert.equal(status, 1);
+      assert.deepEqual({ status, output }, { status: 1, output: `${message}${RETRY}` });
     });
   }
 
@@ -136,6 +154,6 @@ describe('the firewall', () => {
     await waitFor(() => running.output.includes('started dist/index.js'));
     rmSync(machine.marker);
     await waitFor(() => running.output.includes('stopped'));
-    assert.match(running.output, /not in place any more/);
+    assert.equal(running.output, 'Waiting for the firewall\nstarted dist/index.js\nThe firewall is not in place any more: stopping\nstopped\n');
   });
 });

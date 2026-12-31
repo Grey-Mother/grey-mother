@@ -4,6 +4,7 @@ import { commandsFor, createModel } from './fakes/model.mjs';
 import { mkdirSync, readFileSync, writeFileSync } from 'fs';
 import { createServer as createTlsServer } from 'https';
 import { execFile, execFileSync } from 'child_process';
+import { INSTALLATION_ID } from './fakes/github.mjs';
 import { serveLocally } from './fakes/server.mjs';
 import * as Fake from '../utils/fake-github.mjs';
 import assert from 'assert/strict';
@@ -258,7 +259,7 @@ describe('the fake GitHub', () => {
     const own = await Fake.call(github, 'GET', '/orgs/forge-e2e/installation', undefined, jwt);
     const other = await Fake.call(github, 'GET', '/orgs/other/installation', undefined, jwt);
 
-    assert.deepEqual([own, other], [{ status: 200, body: { id: 7 } }, NOT_FOUND]);
+    assert.deepEqual([own, other], [{ status: 200, body: { id: INSTALLATION_ID } }, NOT_FOUND]);
   });
 
   it('answers 404 to a call it does not know, and logs it', async () => {

@@ -49,35 +49,41 @@ mkdir "$bundle" "$logs"
 built=()
 firewall_image=
 
+save_logs() {
+  docker compose ps --all > "$logs/containers.txt" 2>&1
+  for service in $(docker compose config --services); do
+    docker compose logs --no-color --no-log-prefix --timestamps "$service" > "$logs/$service.log" 2>&1
+  done
+}
+
+show_logs() {
+  for file in "$logs"/*; do
+    echo "---- $(basename "$file")"
+    cat "$file"
+  done
+}
+
+remove_homelab() {
+  # First, as it would start another agent.
+  docker compose stop forge-controller
+  docker ps -aq --filter label=forge.owner=forge | xargs -r docker rm --force > /dev/null
+  docker volume ls -q --filter label=forge.owner=forge | xargs -r docker volume rm > /dev/null
+  if [ -n "$firewall_image" ]; then "$tests/firewall-off.sh"; fi
+  # The images of the fakes have no name of their own, so "local" takes them too.
+  docker compose down --volumes --remove-orphans --rmi local
+}
+
 # Always: keeps the logs, shows them after a failure, and removes everything the test started.
 finish() {
   local status=$?
   trap - EXIT
   set +e
   cd "$bundle" || exit 1
-  if [ -f .env ]; then
-    docker compose ps --all > "$logs/containers.txt" 2>&1
-    for service in $(docker compose config --services); do
-      docker compose logs --no-color --no-log-prefix --timestamps "$service" > "$logs/$service.log" 2>&1
-    done
-  fi
-  if [ "$status" -ne 0 ]; then
-    for file in "$logs"/*; do
-      echo "---- $(basename "$file")"
-      cat "$file"
-    done
-  fi
+  if [ -f .env ]; then save_logs; fi
+  if [ "$status" -ne 0 ]; then show_logs; fi
   step 'Calls the fakes do not know'
   cat "$logs"/github.log "$logs"/model.log 2>/dev/null | grep '"unknown":true' || echo none
-  if [ -f .env ]; then
-    # First, as it would start another agent.
-    docker compose stop forge-controller
-    docker ps -aq --filter label=forge.owner=forge | xargs -r docker rm --force > /dev/null
-    docker volume ls -q --filter label=forge.owner=forge | xargs -r docker volume rm > /dev/null
-    if [ -n "$firewall_image" ]; then "$tests/firewall-off.sh"; fi
-    # The images of the fakes have no name of their own, so "local" takes them too.
-    docker compose down --volumes --remove-orphans --rmi local
-  fi
+  if [ -f .env ]; then remove_homelab; fi
   if [ "${#built[@]}" -gt 0 ]; then docker image rm --force "${built[@]}" > /dev/null; fi
   # With sudo, as the GitHub App's folder belongs to user 1000.
   sudo rm -rf "$work"

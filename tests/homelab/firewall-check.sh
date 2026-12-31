@@ -6,7 +6,9 @@
 set -euo pipefail
 
 LAN=forge-e2e-lan
+LAN_GATEWAY=10.99.0.1
 LAN_HOST=10.99.0.2
+LAN_PREFIX=24
 # The one port agents may use on public addresses, so only the address can be why this is refused.
 LAN_PORT=443
 LAN_URL="http://$LAN_HOST:$LAN_PORT/"
@@ -14,6 +16,9 @@ MACHINE_PORT=8099
 PUBLIC_URL=https://example.com/
 # The same host on a port agents may not use.
 PLAIN_URL=http://example.com/
+PROBE_SECONDS=10
+TRIES=3
+RETRY_SECONDS=2
 
 image="$(docker compose config --format json | jq -r .services.firewall.image)"
 # This machine's own address in the agents' network.
@@ -40,7 +45,7 @@ fail() {
 # stops the check, as it must not count as "not reached".
 probe() {
   local status=0
-  docker run --rm --network forge-agents "$image" timeout 10 wget -q -O /dev/null "$1" || status=$?
+  docker run --rm --network forge-agents "$image" timeout "$PROBE_SECONDS" wget -q -O /dev/null "$1" || status=$?
   case "$status" in
     125 | 126 | 127) fail "the probe itself failed with $status" ;;
   esac
@@ -48,12 +53,12 @@ probe() {
 }
 
 must_reach() {
-  for _ in 1 2 3; do
+  for _ in $(seq "$TRIES"); do
     if probe "$1"; then
       echo "Reached $1, as it should $2"
       return
     fi
-    sleep 2
+    sleep "$RETRY_SECONDS"
   done
   fail "could not reach $1, and it should $2"
 }
@@ -67,9 +72,9 @@ must_not_reach() {
 
 sudo ip netns add "$LAN"
 sudo ip link add "$LAN" type veth peer name eth0 netns "$LAN"
-sudo ip address add 10.99.0.1/24 dev "$LAN"
+sudo ip address add "$LAN_GATEWAY/$LAN_PREFIX" dev "$LAN"
 sudo ip link set "$LAN" up
-sudo ip -n "$LAN" address add "$LAN_HOST/24" dev eth0
+sudo ip -n "$LAN" address add "$LAN_HOST/$LAN_PREFIX" dev eth0
 sudo ip -n "$LAN" link set eth0 up
 sudo ip netns exec "$LAN" python3 -m http.server "$LAN_PORT" --directory "$empty" > /dev/null 2>&1 &
 python3 -m http.server "$MACHINE_PORT" --bind "$gateway" --directory "$empty" > /dev/null 2>&1 &
