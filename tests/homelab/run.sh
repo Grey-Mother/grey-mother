@@ -230,7 +230,7 @@ else
   FORGE_CONTROLLER_IMAGE="$(value '.services["forge-controller"].image')"
 fi
 export FORGE_IMAGE FORGE_UI_IMAGE FORGE_CONTROLLER_IMAGE
-export E2E_AGENT_IMAGE=forge-homelab-e2e-agent
+export E2E_AGENT_IMAGE=forge-homelab-e2e-agent:test
 export E2E_TESTS="$tests" E2E_WORK="$work" E2E_LOGS="$logs"
 export E2E_PLAN_TOKEN=sk-ant-oat01-made-up-for-the-end-to-end-test
 export E2E_API_KEY=sk-ant-api03-made-up-for-the-end-to-end-test
