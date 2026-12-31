@@ -158,9 +158,9 @@ for name in GITHUB_ORG POSTGRES_PASSWORD CONTROLLER_TOKEN AI_CREDENTIALS_KEY DOC
   grep -q "$name" <<< "$output" || fail "Compose does not name the missing $name: $output"
 done
 
-for model in $(awk '$1 == "model:" { print $2 }' pipeline.yaml | sort -u); do
+while read -r model; do
   grep -qx "  - model_name: $model" litellm/config.yaml || fail "litellm/config.yaml has no $model, which pipeline.yaml names"
-done
+done < <(awk '$1 == "model:" { print $2 }' pipeline.yaml | sort -u)
 
 holds '.services | has("litellm") | not' || fail 'LiteLLM is there without its profile'
 docker compose --profile litellm config --services | grep -x litellm > /dev/null || fail 'LiteLLM is not there with its profile'

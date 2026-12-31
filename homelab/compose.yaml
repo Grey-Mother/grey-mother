@@ -28,7 +28,7 @@ services:
 
   # The database migrations. Runs once at every "up", before forge.
   migrate:
-    image: ghcr.io/grey-mother/forge/tags:v@FORGE_VERSION@
+    image: ghcr.io/grey-mother/forge/tags:@FORGE_VERSION@
     networks: [backend]
     entrypoint: [node, dist/integrations/postgres/migrate.js]
     environment:
@@ -37,7 +37,7 @@ services:
       postgres: { condition: service_healthy }
 
   forge:
-    image: ghcr.io/grey-mother/forge/tags:v@FORGE_VERSION@
+    image: ghcr.io/grey-mother/forge/tags:@FORGE_VERSION@
     restart: unless-stopped
     stop_grace_period: 40s
     networks: [backend, agents]
@@ -94,7 +94,7 @@ services:
       migrate: { condition: service_completed_successfully }
 
   forge-ui:
-    image: ghcr.io/grey-mother/forge-ui/tags:v@FORGE_UI_VERSION@
+    image: ghcr.io/grey-mother/forge-ui/tags:@FORGE_UI_VERSION@
     restart: unless-stopped
     networks: [backend]
     ports:

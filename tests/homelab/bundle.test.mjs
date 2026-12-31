@@ -60,14 +60,14 @@ describe('homelab-bundle.sh', () => {
     const dir = unpacked();
     const versions = chartVersions();
     const compose = read(dir, 'compose.yaml');
-    const images = [...compose.matchAll(/ghcr\.io\/grey-mother\/(\S+)\/tags:v(\S+)/g)].map(([, name, version]) => `${name} ${version}`);
+    const images = [...compose.matchAll(/ghcr\.io\/grey-mother\/(\S+)\/tags:(\S+)/g)].map(([, name, tag]) => `${name} ${tag}`);
     const named = [...new Set(images)].sort();
     const files = readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
 
     assert.deepEqual(named, [
-      `agent ${versions.agent}`,
+      `agent v${versions.agent}`,
       `forge ${versions.forge}`,
-      `forge-controller ${versions['forge-controller']}`,
+      `forge-controller v${versions['forge-controller']}`,
       `forge-ui ${versions['forge-ui']}`,
     ]);
 
