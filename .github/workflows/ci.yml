@@ -56,3 +56,20 @@ jobs:
           chart="$(awk '/^version:/ { print $2 }' chart/grey-mother/Chart.yaml)"
           row="| $chart | $(version forge) | $(version forge-ui) | $(version forge-controller) | $(version agent) |"
           grep -qF "$row" README.md || { echo "::error::README.md has no Versions row: $row"; exit 1; }
+  homelab:
+    name: Homelab bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+      - run: shellcheck homelab/*.sh scripts/homelab-bundle.sh tests/homelab/*.sh
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: node --test 'tests/homelab/*.test.mjs'
+  homelab-e2e:
+    name: Homelab
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/homelab-e2e.yml

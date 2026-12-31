@@ -1,0 +1,34 @@
+# Runs a ticket from plan to merge on the homelab bundle, with a fake GitHub and a fake model.
+# ci.yml and release-tag.yml call it for the versions in Chart.yaml; every night it runs the
+# components' main branches.
+name: Homelab end to end
+on:
+  workflow_call:
+  schedule:
+    - cron: '43 2 * * *'
+  workflow_dispatch:
+    inputs:
+      images:
+        type: choice
+        options: [chart, main]
+        default: main
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  e2e:
+    name: Ticket to merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      IMAGES: ${{ github.event_name == 'schedule' && 'main' || inputs.images || 'chart' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+      - name: Log in for the main images
+        if: env.IMAGES == 'main'
+        run: echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Run a ticket from plan to merge
+        run: tests/homelab/run.sh --images "$IMAGES"
