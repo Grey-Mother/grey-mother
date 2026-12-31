@@ -10,6 +10,6 @@ dependencies:
   version: 1.4.0
 - name: agent
   repository: oci://ghcr.io/grey-mother/charts
-  version: 0.8.0
-digest: sha256:88e42cadec0b965f243da70d239e61251f1a015b218153071c5ef26be8cca8c6
-generated: "2026-12-31T08:39:12.716702777Z"
+  version: 0.8.1
+digest: sha256:1ccbf6d4dbd806c0ba4e81041bfe91d0f8c10fb51c28f6f83852cff96ad8ce6f
+generated: "2026-12-31T08:45:16.966114482Z"
