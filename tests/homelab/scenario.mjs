@@ -278,7 +278,6 @@ async function checkNothingStartsWithoutFirewall(seen) {
   compose('run', '--rm', '--no-deps', '-T', 'firewall', 'sh', '-c', 'echo an-earlier-boot > /run/forge-firewall/boot-id');
   await waitFor('the controller to stop and wait for the firewall', START_MS, () => {
     const log = compose('logs', '--since', stopped, 'forge-controller');
-
     const isWaiting = log.includes('Waiting for the firewall');
 
     return isWaiting;

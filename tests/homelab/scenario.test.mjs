@@ -31,4 +31,14 @@ describe('scenario.mjs', () => {
     assert.equal(status, 1);
     assert.match(stderr, message);
   });
+
+  it("fails and says why when a container's log cannot be kept", () => {
+    const started = JSON.stringify({ Action: 'start', Actor: { ID: id, Attributes: { name: 'missing/agent', 'forge.role': 'agent' } } });
+    const { status, stderr } = runScenario({ events: `echo '${started}'; exec sleep 60` });
+
+    assert.equal(status, 1);
+    assert.match(stderr, /Error: ENOENT: no such file or directory, open '\S+\/missing\/agent\.log'/);
+    // NOTE: without a listener Node ends the script itself, before it reports the ticket
+    assert.doesNotMatch(stderr, /Unhandled 'error' event/);
+  });
 });
