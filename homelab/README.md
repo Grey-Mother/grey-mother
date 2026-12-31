@@ -210,20 +210,25 @@ docker compose up -d
 Keep `.env`, `files/` and `compose.override.yaml` if you have one, and a copy of the database:
 
 ```bash
-docker compose exec -T postgres pg_dump -U forge -Fc forge > forge.dump
+docker compose exec -T postgres pg_dump -U forge -Fc forge > forge.dump.new &&
+  mv forge.dump.new forge.dump
 ```
+
+When this fails, the copy you already had stays as it was.
 
 To restore it, use the version of the bundle the copy was made with. To undo an upgrade, unpack the old
 version over the new one first, and do not start it before the copy is back. This replaces the whole
-database. When a command fails, the next ones do not run; solve that before you start Forge:
+database, but only once the copy is restored next to it. When a command fails, the next ones do not
+run: solve that, and run them all again before you start Forge:
 
 ```bash
-ls forge.dump &&
-  docker compose stop forge forge-controller &&
+docker compose stop forge forge-controller &&
   docker compose up -d --wait postgres &&
-  docker compose exec -T postgres dropdb -U forge --force forge &&
-  docker compose exec -T postgres createdb -U forge forge &&
-  docker compose exec -T postgres pg_restore -U forge -d forge --single-transaction < forge.dump &&
+  docker compose exec -T postgres dropdb -U forge --if-exists forge_restored &&
+  docker compose exec -T postgres createdb -U forge forge_restored &&
+  docker compose exec -T postgres pg_restore -U forge -d forge_restored --single-transaction < forge.dump &&
+  docker compose exec -T postgres dropdb -U forge --if-exists --force forge &&
+  docker compose exec -T postgres psql -U forge -d postgres -c 'ALTER DATABASE forge_restored RENAME TO forge' &&
   docker compose up -d
 ```
 
