@@ -1,8 +1,8 @@
 <p align="center">
-  <img src=".github/assets/grey-mother.png" alt="Grey-Mother poster: a samurai seated on a chair, holding a green katana" width="240">
+  <img src=".github/assets/grey-mother.png" alt="Forge poster: a samurai seated on a chair, holding a green katana" width="240">
 </p>
 
-<h1 align="center">Grey-Mother</h1>
+<h1 align="center">Forge</h1>
 
 <h3 align="center">🗡️ Give it a ticket. It ships to production.</h3>
 
@@ -19,7 +19,7 @@
 
 ---
 
-Grey-Mother is an open-source software factory. You give it a ticket; AI agents plan the change,
+Forge is an open-source software factory. You give it a ticket; AI agents plan the change,
 write the code and review it, and you get pull requests to approve. When a change's risk is low,
 the factory takes it the rest of the way: it deploys it to production, monitors it and reverts it
 if something goes wrong. It runs on your own Kubernetes cluster, with your own model gateway and
@@ -31,11 +31,11 @@ factory, with its parts already connected to each other.
 > **Status: early.** The factory takes a ticket from its plan to merged pull requests. It does not
 > deploy the change yet. See [What is not there yet](#-what-is-not-there-yet).
 
-## ✨ Why Grey-Mother
+## ✨ Why Forge
 
 - **The judge never did the work.** The agent that reviews a change is a separate run from the one
   that wrote it, so no agent approves its own work.
-- **Only Forge writes.** Agents report to Forge; they never touch its data. Only Forge's state
+- **Only the forge API writes.** Agents report to it; they never touch its data. Only its state
   machine moves a ticket, so every ticket's history is one place you can trust.
 - **People step in at the checkpoints, not everywhere.** The ticket's risk decides where a person has
   to approve. Low-risk changes go straight through.
@@ -61,7 +61,7 @@ flowchart LR
   dev([Developer]) --> ui
   subgraph cluster [Your Kubernetes cluster]
     ui[forge-ui]
-    forge[Forge]
+    forge[forge API]
     ui --> forge
     pg[(Postgres)]
     kafka{{Kafka}}
@@ -284,7 +284,8 @@ agent:
     baseUrl: http://litellm.litellm.svc:4000/v1
     defaultModel: claude-opus-5-6
 
-# Shown after "Grey Mother_" on the UI's logo. Without it the logo reads "Grey Mother_forge".
+# Whose Forge this is. It is written into the page's company meta tag; the UI does not show it
+# today.
 forge-ui:
   companyName: acme
   # Opens the UI at publicUrl. The annotations are ingress-nginx's; see "Opening the UI outside
@@ -353,7 +354,7 @@ The settings of each part are described in its own values file:
 [agent](https://github.com/Grey-Mother/agent/blob/main/chart/agent/values.yaml).
 
 The chart names forge's Service `forge`, whatever you call the release, because the other parts
-are given that address. So one namespace holds one Grey-Mother.
+are given that address. So one namespace holds one Forge install.
 
 ### Several GitHub organizations
 
