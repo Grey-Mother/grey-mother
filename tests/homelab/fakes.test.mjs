@@ -481,11 +481,11 @@ describe('the fake model', () => {
     assert.deepEqual(log, [{ method: 'GET', path: '/v1/models', credentials: ['api key'], status: 200 }]);
   });
 
-  it('does not list its model for an API key sent as a plan token', async () => {
+  it('lists its model for an API key sent as Bearer, as forge sends it', async () => {
     const answer = await askForModels({ Authorization: `Bearer ${API_KEY}` });
 
-    assert.deepEqual(answer, { status: 401, body: REFUSED });
-    assert.deepEqual(log, [{ method: 'GET', path: '/v1/models', credentials: ['unknown'], status: 401 }]);
+    assert.equal(answer.status, 200);
+    assert.deepEqual(log, [{ method: 'GET', path: '/v1/models', credentials: ['api key'], status: 200 }]);
   });
 
   const refused = [

@@ -86,9 +86,11 @@ function toEvents({ content, stop_reason, ...message }) {
 }
 
 // NOTE: the names of the credentials a request has, never their values; as in the real API, each counts only in its own header
-function credentialsOf({ planToken, apiKey }, { headers }) {
+function credentialsOf({ planToken, apiKey }, { headers }, call) {
+  // NOTE: the real model list also reads an API key sent as Bearer, which is how forge sends it
+  const keyAsBearer = isModelList(call) && headers.authorization === `Bearer ${apiKey}`;
   const slots = [
-    { sent: headers.authorization, expected: `Bearer ${planToken}`, name: 'plan token' },
+    { sent: headers.authorization, expected: `Bearer ${keyAsBearer ? apiKey : planToken}`, name: keyAsBearer ? 'api key' : 'plan token' },
     { sent: headers['x-api-key'], expected: apiKey, name: 'api key' },
   ];
 
@@ -161,7 +163,7 @@ async function answer(settings, req, res) {
   const { pathname: path } = new URL(req.url, 'https://api.anthropic.com');
   const call = `${method} ${path}`;
   const body = await readJson(req);
-  const credentials = credentialsOf(settings, req);
+  const credentials = credentialsOf(settings, req, call);
   const entry = { method, path, credentials };
   const refusal = refusalOf(call, credentials, body);
 
