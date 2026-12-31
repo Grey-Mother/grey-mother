@@ -124,6 +124,12 @@ services:
         read_only: true
         bind: { create_host_path: false }
       - firewall:/run/forge-firewall
+      # The lock iptables-legacy shares with Docker. Most machines use iptables-nft, which needs none and
+      # may not have the file, so nothing is mounted until firewall.sh asks for it.
+      - type: bind
+        source: ${XTABLES_LOCK:-/dev/null}
+        target: /run/xtables.lock
+        bind: { create_host_path: false }
       # This machine's DNS servers. The folder exists only with systemd-resolved; elsewhere Docker
       # creates it, empty.
       - /etc/resolv.conf:/host/resolv.conf:ro
@@ -210,7 +216,17 @@ services:
     profiles: [litellm]
     image: ghcr.io/berriai/litellm:v1.114.3
     restart: unless-stopped
-    networks: [backend, agents]
+    # Only here, so the firewall holds for it too: agents have its master key.
+    networks: [agents]
+    # Without a master key LiteLLM asks for no key at all. ${NAME:?...} would also stop those who do not
+    # use LiteLLM.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        [ -n "$$LITELLM_MASTER_KEY" ] || { echo 'Set LITELLM_MASTER_KEY in .env' >&2; exit 1; }
+        exec litellm "$$@"
+      - litellm
     command: [--config, /etc/litellm/config.yaml, --port, '4000']
     environment:
       ANTHROPIC_API_KEY:

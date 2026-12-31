@@ -1,7 +1,7 @@
 #!/bin/sh
 # Keeps the agents off your network and off this machine. They may reach forge and LiteLLM, this
 # machine's DNS servers, and public addresses over HTTPS.
-#   firewall.sh        applies the rules every 10 seconds, so they come back after a firewall reload
+#   firewall.sh        applies the rules every few seconds, so they come back after a firewall reload
 #   firewall.sh check  succeeds when they are in place since this boot
 # Runs as the "firewall" service of compose.yaml, in this machine's own network.
 set -eu
@@ -15,6 +15,8 @@ PRIVATE_RANGES='10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.
 # not, so the controller compares the two, before it starts and while it runs.
 MARKER=/run/forge-firewall/boot-id
 BOOT_ID=/proc/sys/kernel/random/boot_id
+LOCK=/run/xtables.lock
+INTERVAL_SECONDS=10
 
 log() {
   echo "$*" >&2
@@ -77,6 +79,12 @@ apply() {
       refusals="$refusals $variant: $refusal"
       continue
     fi
+    # This variant rewrites the whole table. Without this machine's lock, Docker and this script could
+    # undo each other's changes.
+    if [ "$variant" = iptables-legacy ] && [ ! -f "$LOCK" ]; then
+      log "No agent will start: Docker uses iptables-legacy here. Set XTABLES_LOCK=$LOCK in .env"
+      return 1
+    fi
     rules "$variant" | "$variant-restore" -w --noflush || return 1
     found=true
   done
@@ -105,8 +113,8 @@ while true; do
     fi
   else
     rm -f "$MARKER"
-    log 'The rules could not be applied. Trying again in 10 seconds.'
+    log "The rules could not be applied. Trying again in $INTERVAL_SECONDS seconds."
   fi
-  sleep 10 &
+  sleep "$INTERVAL_SECONDS" &
   wait $!
 done

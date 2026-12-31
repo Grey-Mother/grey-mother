@@ -1,5 +1,5 @@
 // NOTE: firewall.sh and the controller's entrypoint, run with stand-ins for iptables, node and this machine's files
-import { NO_CHAIN, check, createMachine, removeMachine, standIn, start } from '../utils/firewall.mjs';
+import { HAS_CHAIN, NO_CHAIN, check, createMachine, removeMachine, standIn, start } from '../utils/firewall.mjs';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { setTimeout } from 'timers/promises';
@@ -23,6 +23,13 @@ describe('the firewall', () => {
     }
   }
 
+  function readRules() {
+    const path = join(machine.dir, 'rules.txt');
+    const rules = readFileSync(path, 'utf8').split('\n');
+
+    return rules;
+  }
+
   beforeEach(() => {
     machine = createMachine();
   });
@@ -34,10 +41,12 @@ describe('the firewall', () => {
 
     await waitFor(() => running.output.includes('in place'));
 
-    const rules = readFileSync(join(machine.dir, 'rules.txt'), 'utf8').split('\n');
+    const rules = readRules();
+    const agentRules = rules.filter((line) => line.startsWith('-A FORGE-AGENTS '));
+    const jumps = rules.filter((line) => line.startsWith('-I '));
 
     assert.match(running.output, /DNS servers agents may ask directly: 192\.168\.1\.1 9\.9\.9\.9/);
-    assert.deepEqual(rules.filter((line) => line.startsWith('-A FORGE-AGENTS ')), [
+    assert.deepEqual(agentRules, [
       '-A FORGE-AGENTS -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN',
       '-A FORGE-AGENTS -o forge-agents -j RETURN',
       '-A FORGE-AGENTS -d 192.168.1.1 -p udp --dport 53 -j RETURN',
@@ -53,7 +62,7 @@ describe('the firewall', () => {
       '-A FORGE-AGENTS -j REJECT',
     ]);
 
-    assert.deepEqual(rules.filter((line) => line.startsWith('-I ')), [
+    assert.deepEqual(jumps, [
       '-I DOCKER-USER 1 -i forge-agents -j FORGE-AGENTS',
       '-I INPUT 1 -i forge-agents -j FORGE-AGENTS-HOST',
     ]);
@@ -64,16 +73,36 @@ describe('the firewall', () => {
 
     await waitFor(() => existsSync(machine.marker) && isHealthy(check(machine)));
     writeFileSync(machine.bootId, 'next-boot\n');
-    assert.equal(check(machine), 1);
+
+    const status = check(machine);
+
+    assert.equal(status, 1);
     writeFileSync(machine.bootId, 'this-boot\n');
     running.child.kill('SIGTERM');
-    await running.ended;
-    assert.equal(existsSync(machine.marker), false);
+    await waitFor(() => !existsSync(machine.marker));
+  });
+
+  it("takes Docker's rules of iptables-legacy with this machine's lock", async () => {
+    standIn(machine, 'iptables-nft', NO_CHAIN);
+    standIn(machine, 'iptables-legacy', HAS_CHAIN);
+    standIn(machine, 'iptables-legacy-restore', `cat > "${machine.dir}/rules.txt"`);
+    writeFileSync(machine.lock, '');
+
+    const running = start(machine, 'firewall.sh');
+
+    await waitFor(() => running.output.includes('in place'));
+
+    const status = check(machine);
+    const rules = readRules();
+
+    assert.equal(status, 0);
+    assert.ok(rules.includes('-I DOCKER-USER 1 -i forge-agents -j FORGE-AGENTS'));
   });
 
   const failures = [
     { name: 'Docker does not use iptables', stub: ['iptables-nft', NO_CHAIN], message: /iptables-nft: No chain by that name iptables-legacy: No chain/ },
     { name: 'the rules are refused', stub: ['iptables-nft-restore', 'echo "Bad rule" >&2; exit 2'], message: /Bad rule/ },
+    { name: "iptables-legacy has no lock of this machine's", stub: ['iptables-legacy', HAS_CHAIN], message: /Docker uses iptables-legacy here\. Set XTABLES_LOCK=\S+ in \.env/ },
   ];
 
   for (const { name, stub, message } of failures) {
@@ -84,8 +113,11 @@ describe('the firewall', () => {
       const running = start(machine, 'firewall.sh');
 
       await waitFor(() => running.output.includes('could not be applied'));
+
+      const status = check(machine);
+
       assert.match(running.output, message);
-      assert.equal(check(machine), 1);
+      assert.equal(status, 1);
     });
   }
 
@@ -93,7 +125,7 @@ describe('the firewall', () => {
     standIn(machine, 'node', 'echo "started $*"; trap "echo stopped; exit 0" TERM; while true; do sleep 0.1; done');
     writeFileSync(machine.marker, 'an-earlier-boot\n');
 
-    const running = start(machine, 'entrypoint.sh');
+    const running = start(machine, 'controller.sh');
 
     await waitFor(() => running.output.includes('Waiting for the firewall'));
     assert.doesNotMatch(running.output, /started/);

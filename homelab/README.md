@@ -131,7 +131,8 @@ docker compose --profile litellm up -d
   `anthropic/*`. After a change, run
   `docker compose --profile litellm up -d --force-recreate litellm`.
 - **There are no virtual keys in this setup, so the agents hold the master key.** Set a spending limit
-  at your provider.
+  at your provider. LiteLLM does not start without `LITELLM_MASTER_KEY`.
+- **LiteLLM is behind the agents' firewall**, so it cannot offer a model that runs on your network.
 
 ## Sign-in
 
@@ -194,8 +195,8 @@ Each organization has its own GitHub App.
 
 ## Upgrade
 
-[Back up](#back-up) first: the database moves to the new version, and there is no way back without a
-backup. Then unpack the new version over the old one. Your `.env`, `compose.override.yaml`,
+[Back up](#back-up) first: the database moves to the new version, and [restoring the backup](#back-up)
+is the only way back. Then unpack the new version over the old one. Your `.env`, `compose.override.yaml`,
 `files/github-app*` and data stay; `litellm/config.yaml` is replaced, so keep a copy if you changed it.
 
 ```bash
@@ -212,11 +213,16 @@ Keep `.env`, `files/` and `compose.override.yaml` if you have one, and a copy of
 docker compose exec -T postgres pg_dump -U forge -Fc forge > forge.dump
 ```
 
-To restore it, with the same version of the bundle:
+To restore it, use the version of the bundle the copy was made with. To undo an upgrade, unpack the old
+version over the new one first, and do not start it before the copy is back. This replaces the whole
+database:
 
 ```bash
 docker compose stop forge forge-controller
-docker compose exec -T postgres pg_restore -U forge -d forge --single-transaction --clean --if-exists < forge.dump
+docker compose up -d --wait postgres
+docker compose exec -T postgres dropdb -U forge --force forge
+docker compose exec -T postgres createdb -U forge forge
+docker compose exec -T postgres pg_restore -U forge -d forge --single-transaction < forge.dump
 docker compose up -d
 ```
 
@@ -225,12 +231,13 @@ docker compose up -d
 This deletes every ticket:
 
 ```bash
-docker compose --profile litellm down --volumes
+docker compose stop forge-controller
 docker ps -aq --filter label=forge.owner=forge | xargs -r docker rm -f
+docker volume ls -q --filter label=forge.owner=forge | xargs -r docker volume rm
+docker compose --profile litellm down --volumes
 ```
 
-When the network `forge-agents` could not be removed because an agent still ran, run the first command
-again. The firewall's rules stay until the next reboot and match nothing.
+The firewall's rules stay until the next reboot and match nothing.
 
 ## When something does not work
 
@@ -243,4 +250,5 @@ again. The firewall's rules stay until the next reboot and match nothing.
 | `forge` or `forge-controller` cannot read a file of the GitHub App | Repeat the last command of step 2 |
 | `forge-controller` cannot reach Docker | The group of the socket changed. Run `stat -c %g /var/run/docker.sock` again, change `DOCKER_GID` and run `docker compose up -d` |
 | `firewall` is not healthy, and `forge-controller` waits for it, so no agent starts | Its log says why. Docker set to its nftables firewall does not work here |
+| `firewall` asks for `XTABLES_LOCK` | Docker uses `iptables-legacy` here. Set `XTABLES_LOCK=/run/xtables.lock` in `.env` and run `docker compose up -d` |
 | Agents cannot look up names after this machine got another DNS server | `docker compose restart firewall` |
