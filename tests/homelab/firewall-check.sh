@@ -8,7 +8,9 @@ set -euo pipefail
 LAN=forge-e2e-lan
 LAN_HOST=10.99.0.2
 # The one port agents may use on public addresses, so only the address can be why this is refused.
-LAN_URL="http://$LAN_HOST:443/"
+LAN_PORT=443
+LAN_URL="http://$LAN_HOST:$LAN_PORT/"
+MACHINE_PORT=8099
 PUBLIC_URL=https://example.com/
 # The same host on a port agents may not use.
 PLAIN_URL=http://example.com/
@@ -16,7 +18,7 @@ PLAIN_URL=http://example.com/
 image="$(docker compose config --format json | jq -r .services.firewall.image)"
 # This machine's own address in the agents' network.
 gateway="$(docker network inspect forge-agents --format '{{(index .IPAM.Config 0).Gateway}}')"
-machine_url="http://$gateway:8099/"
+machine_url="http://$gateway:$MACHINE_PORT/"
 empty="$(mktemp -d)"
 machine_listener=
 
@@ -69,19 +71,12 @@ sudo ip address add 10.99.0.1/24 dev "$LAN"
 sudo ip link set "$LAN" up
 sudo ip -n "$LAN" address add "$LAN_HOST/24" dev eth0
 sudo ip -n "$LAN" link set eth0 up
-sudo ip netns exec "$LAN" python3 -m http.server 443 --directory "$empty" > /dev/null 2>&1 &
-python3 -m http.server 8099 --bind "$gateway" --directory "$empty" > /dev/null 2>&1 &
+sudo ip netns exec "$LAN" python3 -m http.server "$LAN_PORT" --directory "$empty" > /dev/null 2>&1 &
+python3 -m http.server "$MACHINE_PORT" --bind "$gateway" --directory "$empty" > /dev/null 2>&1 &
 machine_listener=$!
 
 # First without the rules. Unless both are reached now, "not reached" below would mean nothing.
-docker compose stop firewall
-# shellcheck disable=SC2016 # the container's shell fills it in
-docker run --rm --network host --cap-add NET_ADMIN "$image" sh -c '
-  for variant in iptables-nft iptables-legacy; do
-    "$variant" -w -D DOCKER-USER -i forge-agents -j FORGE-AGENTS 2>/dev/null
-    "$variant" -w -D INPUT -i forge-agents -j FORGE-AGENTS-HOST 2>/dev/null
-  done
-  true'
+"$(dirname "${BASH_SOURCE[0]}")/firewall-off.sh"
 must_reach "$LAN_URL" 'without the rules'
 must_reach "$machine_url" 'without the rules'
 must_reach "$PLAIN_URL" 'without the rules'

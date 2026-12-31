@@ -5,7 +5,6 @@ import assert from 'assert/strict';
 import { tmpdir } from 'os';
 
 const ROOT = resolve(import.meta.dirname, '../..');
-
 export const CHART = 'chart/grey-mother/Chart.yaml';
 export const PIPELINE = 'version: 1\n';
 

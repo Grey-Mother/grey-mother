@@ -1,32 +1,46 @@
 // NOTE: keeps the two ways to start an agent the same: Docker mode and the agent chart's Job template; names only, never a value
 
 export const ROLES = ['prepare', 'agent'];
-
 const CONTAINER = new RegExp(`^\\s*- name: (${ROLES.join('|')})\\s*$`);
 const END_OF_ENV = /^\s*(envFrom|volumeMounts|resources|securityContext):/;
+const START_OF_ENV = /^\s*env:\s*$/;
 const NAME = /^\s*- (?:\{ )?name: ([A-Z][A-Z0-9_]*)/;
 
+// NOTE: which container a line belongs to, and whether it is among that container's env names
+function placeOf({ role, isEnv }, line) {
+  const [, container] = line.match(CONTAINER) ?? [];
+
+  if (container) return { role: container, isEnv: false };
+
+  if (END_OF_ENV.test(line)) return { role, isEnv: false };
+
+  if (role && START_OF_ENV.test(line)) return { role, isEnv: true };
+
+  return { role, isEnv };
+}
+
+// NOTE: a template written in another way must not pass as one that requires nothing
+function assertNamesFound(names) {
+  const empty = ROLES.find((role) => !names[role].length);
+
+  if (empty) throw new Error(`Found no env names of the container "${empty}" in the Job template`);
+}
+
 export function namesInTemplate(manifest) {
-  const names = Object.fromEntries(ROLES.map((role) => [role, []]));
-  let role;
-  let isEnv = false;
+  const entries = ROLES.map((role) => [role, []]);
+  const names = Object.fromEntries(entries);
+  const lines = manifest.split('\n');
 
-  for (const line of manifest.split('\n')) {
-    const [, container] = line.match(CONTAINER) ?? [];
+  let place = { isEnv: false };
 
-    if (container) role = container;
-    if (container || END_OF_ENV.test(line)) isEnv = false;
-    if (role && /^\s*env:\s*$/.test(line)) isEnv = true;
-
+  for (const line of lines) {
     const [, name] = line.match(NAME) ?? [];
 
-    if (isEnv && name) names[role].push(name);
+    place = placeOf(place, line);
+    if (place.isEnv && name) names[place.role].push(name);
   }
 
-  // NOTE: a template written in another way must not pass as one that requires nothing
-  for (const one of ROLES) {
-    if (!names[one].length) throw new Error(`Found no env names of the container "${one}" in the Job template`);
-  }
+  assertNamesFound(names);
 
   return names;
 }
@@ -34,7 +48,8 @@ export function namesInTemplate(manifest) {
 // NOTE: Docker lists the image's own variables with the container's, as NAME=value
 export function ownNames(env, imageEnv) {
   const namesOf = (entries) => entries.map((entry) => entry.split('=', 1)[0]);
-  const fromImage = new Set(namesOf(imageEnv));
+  const imageNames = namesOf(imageEnv);
+  const fromImage = new Set(imageNames);
   const names = namesOf(env).filter((name) => !fromImage.has(name));
 
   return names;

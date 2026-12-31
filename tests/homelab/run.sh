@@ -45,6 +45,9 @@ work="$(mktemp -d)"
 bundle="$work/forge"
 logs="$work/logs"
 mkdir "$bundle" "$logs"
+# The images this script builds, which the cleanup removes.
+built=()
+firewall_image=
 
 # Always: keeps the logs, shows them after a failure, and removes everything the test started.
 finish() {
@@ -67,10 +70,15 @@ finish() {
   step 'Calls the fakes do not know'
   cat "$logs"/github.log "$logs"/model.log 2>/dev/null | grep '"unknown":true' || echo none
   if [ -f .env ]; then
+    # First, as it would start another agent.
+    docker compose stop forge-controller
     docker ps -aq --filter label=forge.owner=forge | xargs -r docker rm --force > /dev/null
     docker volume ls -q --filter label=forge.owner=forge | xargs -r docker volume rm > /dev/null
-    docker compose down --volumes --remove-orphans
+    if [ -n "$firewall_image" ]; then "$tests/firewall-off.sh"; fi
+    # The images of the fakes have no name of their own, so "local" takes them too.
+    docker compose down --volumes --remove-orphans --rmi local
   fi
+  if [ "${#built[@]}" -gt 0 ]; then docker image rm --force "${built[@]}" > /dev/null; fi
   # With sudo, as the GitHub App's folder belongs to user 1000.
   sudo rm -rf "$work"
   exit "$status"
@@ -201,6 +209,7 @@ if [ "$images" = main ]; then
   # The agent publishes no image of its main branch.
   agent_image=forge-homelab-e2e-agent-main
   docker build --tag "$agent_image" "$work/agent-main"
+  built+=("$agent_image")
   FORGE_IMAGE=ghcr.io/grey-mother/forge/main:main
   FORGE_UI_IMAGE=ghcr.io/grey-mother/forge-ui/main:main
   FORGE_CONTROLLER_IMAGE=ghcr.io/grey-mother/forge-controller/main:main
@@ -219,7 +228,10 @@ export COMPOSE_FILE="compose.yaml:$tests/compose.e2e.yaml"
 
 step "Starting $FORGE_IMAGE, $FORGE_UI_IMAGE, $FORGE_CONTROLLER_IMAGE and $agent_image"
 docker build --tag "$E2E_AGENT_IMAGE" --build-arg AGENT_IMAGE="$agent_image" --file "$tests/agent.Dockerfile" "$work/authority"
+built+=("$E2E_AGENT_IMAGE")
 docker compose build
+firewall_image="$(value .services.firewall.image)"
+built+=("$firewall_image")
 docker compose up -d
 
 step 'Checking the firewall'
