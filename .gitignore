@@ -427,3 +427,7 @@ FodyWeavers.xsd
 
 # Helm: the component charts that "helm dependency build" downloads
 chart/*/charts/
+
+# The homelab bundle: people put the keys of their GitHub Apps here
+homelab/files/*
+!homelab/files/README.md

@@ -1,0 +1,229 @@
+# Forge on one machine: no Kubernetes and no Kafka. The guide is README.md, next to this file.
+# Every release has this file with its versions filled in. In a checkout of the repository they are
+# still placeholders, so Compose refuses it: scripts/homelab-bundle.sh makes the runnable bundle.
+# The settings are in .env. ${NAME:?...} stops Compose when a required one is missing, and a name
+# without a value ("SLACK_CHANNEL:") is passed on only when you set it.
+
+# Fixed, so a newer version unpacked into another folder keeps the same volumes.
+name: forge-homelab
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    networks: [backend]
+    environment:
+      POSTGRES_USER: forge
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_DB: forge
+    volumes:
+      # The folder version 18 keeps its data in; older versions used one below it.
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      # On localhost: while the database is first set up, it answers only on its socket.
+      test: [CMD, pg_isready, -h, localhost, -U, forge]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # The database migrations. Runs once at every "up", before forge.
+  migrate:
+    image: ghcr.io/grey-mother/forge/tags:v@FORGE_VERSION@
+    networks: [backend]
+    entrypoint: [node, dist/integrations/postgres/migrate.js]
+    environment:
+      DATABASE_URL: &database postgres://forge:${POSTGRES_PASSWORD}@postgres:5432/forge
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  forge:
+    image: ghcr.io/grey-mother/forge/tags:v@FORGE_VERSION@
+    restart: unless-stopped
+    stop_grace_period: 40s
+    networks: [backend, agents]
+    environment:
+      DATABASE_URL: *database
+      PIPELINE_CONFIG_PATH: /etc/forge/pipeline.yaml
+      # The controller asks forge for the runs, in place of Kafka.
+      RUN_QUEUE: poll
+      CONTROLLER_TOKEN: ${CONTROLLER_TOKEN:?set it in .env}
+      # 24 hours. One run works at a time, so the others wait: with the default of 15 minutes, forge
+      # would fail them.
+      RUN_REQUESTED_TIMEOUT: '86400000'
+      GITHUB_ORG: ${GITHUB_ORG:?set it in .env}
+      GITHUB_APPS_DIR: /etc/forge/github
+      AI_CREDENTIALS_KEY: ${AI_CREDENTIALS_KEY:?set it in .env}
+      # Set but empty means "no gateway". Left out, forge would look for LiteLLM in a cluster.
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY:
+      CLUSTER:
+      AUTH_DISABLED:
+      PUBLIC_URL:
+      OIDC_ISSUER_URL:
+      OIDC_CLIENT_ID:
+      OIDC_CLIENT_SECRET:
+      ADMIN_EMAILS:
+      BUDGET_MONTHLY_USD:
+      BUDGET_TICKET_CAP_USD:
+      SLACK_CHANNEL:
+      SLACK_BOT_TOKEN:
+    volumes:
+      - type: bind
+        source: ./pipeline.yaml
+        target: /etc/forge/pipeline.yaml
+        read_only: true
+        bind: { create_host_path: false }
+      # The same folder the agents' keys come from. Forge wants it under the organization's name.
+      - type: bind
+        source: ${DOCKER_FILES_DIR:?set it in .env}/github-app${DOCKER_GITHUB_ORGANIZATIONS:+-${GITHUB_ORG}}
+        target: /etc/forge/github/${GITHUB_ORG:?set it in .env}
+        read_only: true
+        # A missing folder stops Compose, which would otherwise create an empty one owned by root.
+        bind: { create_host_path: false }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health').then(({ ok }) => process.exit(ok ? 0 : 1), () => process.exit(1))"
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  forge-ui:
+    image: ghcr.io/grey-mother/forge-ui/tags:v@FORGE_UI_VERSION@
+    restart: unless-stopped
+    networks: [backend]
+    ports:
+      # Only this machine, unless UI_BIND says otherwise: with sign-in off, whoever opens it is an admin.
+      - ${UI_BIND:-127.0.0.1}:${UI_PORT:-8080}:8080
+    environment:
+      FORGE_API_URL: http://forge:3000
+    depends_on:
+      # nginx looks up forge's address once, when it starts.
+      forge: { condition: service_healthy, restart: true }
+
+  # Keeps the agents off your network and off this machine: see firewall.sh.
+  firewall:
+    image: forge-homelab-firewall:@VERSION@
+    build:
+      dockerfile_inline: |
+        FROM alpine:3.23
+        RUN apk add --no-cache iptables iptables-legacy
+    restart: unless-stopped
+    network_mode: host
+    cap_add: [NET_ADMIN]
+    command: [sh, /firewall.sh]
+    volumes:
+      - type: bind
+        source: ./firewall.sh
+        target: /firewall.sh
+        read_only: true
+        bind: { create_host_path: false }
+      - firewall:/run/forge-firewall
+      # This machine's DNS servers. The folder exists only with systemd-resolved; elsewhere Docker
+      # creates it, empty.
+      - /etc/resolv.conf:/host/resolv.conf:ro
+      - /run/systemd/resolve:/host/systemd-resolve:ro
+    healthcheck:
+      test: [CMD, sh, /firewall.sh, check]
+      interval: 5s
+      timeout: 5s
+      retries: 6
+
+  forge-controller:
+    image: ghcr.io/grey-mother/forge-controller/tags:v@FORGE_CONTROLLER_VERSION@
+    restart: unless-stopped
+    stop_grace_period: 40s
+    networks: [backend]
+    # Not root, but the socket's group gives it the same power over this machine.
+    group_add: ['${DOCKER_GID:?set it in .env}']
+    # After a reboot Docker starts the containers in no fixed order, so the controller itself waits
+    # until the firewall is in place for this boot.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        until [ "$$(cat /run/forge-firewall/boot-id 2>/dev/null)" = "$$(cat /proc/sys/kernel/random/boot_id)" ]; do
+          echo 'Waiting for the firewall'
+          sleep 2
+        done
+        exec node dist/index.js
+    environment:
+      RUN_QUEUE: poll
+      RUNNER_BACKEND: docker
+      CONTROLLER_TOKEN: ${CONTROLLER_TOKEN}
+      # Agents get this address too.
+      FORGE_API_URL: http://forge:3000
+      AGENT_IMAGE: ghcr.io/grey-mother/agent/tags:v@AGENT_VERSION@
+      DOCKER_NETWORK: forge-agents
+      DOCKER_FILES_DIR: ${DOCKER_FILES_DIR}
+      DOCKER_GITHUB_ORGANIZATIONS:
+      LLM_BASE_URL:
+      LLM_API_KEY:
+      LLM_MODEL_OPTIONS:
+      RUNNER_MAX_WORKERS: '1'
+      RUNNER_STATION_CONSUMER_ENABLED: 'true'
+      RUNNER_BUDGET_CHECK_ENABLED: 'true'
+      # The controller has no default for these. The values are those of its Helm chart.
+      APP_NAME: forge-controller
+      CLUSTER: production
+      LOG_LEVEL: info
+      PORT: '3000'
+      HTTP_TIMEOUT: '30000'
+      SERVER_KEEP_ALIVE_TIMEOUT: '60000'
+      SERVER_SHUTDOWN_DELAY: '5000'
+      SERVER_SHUTDOWN_TIMEOUT: '30000'
+      EXIT_ON_PROCESS_ERROR: 'false'
+      ENABLE_DEBUG_ROUTES: 'false'
+      FORGE_API_TIMEOUT_MS: '5000'
+      RUNNER_RETRY_INTERVAL_MS: '15000'
+      RUNNER_JOB_ACTIVE_DEADLINE_SECONDS: '3600'
+      RUNNER_OLDER_JOB_WAIT_MS: '150000'
+      RUNNER_COMMAND_CONSUMER_ENABLED: 'true'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # At the same path as on the machine: the controller gives this path to Docker for the agents.
+      - type: bind
+        source: ${DOCKER_FILES_DIR}
+        target: ${DOCKER_FILES_DIR}
+        read_only: true
+        bind: { create_host_path: false }
+      - firewall:/run/forge-firewall:ro
+    depends_on:
+      forge: { condition: service_healthy }
+      firewall: { condition: service_healthy }
+
+  # Optional, for costs per run and models of other providers:
+  # docker compose --profile litellm up -d
+  litellm:
+    profiles: [litellm]
+    image: ghcr.io/berriai/litellm:v1.114.3
+    restart: unless-stopped
+    networks: [backend, agents]
+    command: [--config, /etc/litellm/config.yaml, --port, '4000']
+    environment:
+      ANTHROPIC_API_KEY:
+      LITELLM_MASTER_KEY:
+    volumes:
+      - type: bind
+        source: ./litellm/config.yaml
+        target: /etc/litellm/config.yaml
+        read_only: true
+        bind: { create_host_path: false }
+
+networks:
+  backend: {}
+  # The controller starts the agents in this network, by this name, and firewall.sh matches the
+  # bridge's name. Only what agents need is in it.
+  agents:
+    name: forge-agents
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.name: forge-agents
+
+volumes:
+  postgres: {}
+  firewall: {}
