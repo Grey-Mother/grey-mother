@@ -10,7 +10,7 @@ import { once } from 'events';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
-const INSTALLATION_ID = 7;
+export const INSTALLATION_ID = 7;
 const APP_SLUG = 'forge-e2e';
 const BOT = `${APP_SLUG}[bot]`;
 const TOKEN_TTL_MS = 3_600_000;
@@ -24,9 +24,10 @@ const NO_NODE = { status: 200, body: { data: null, errors: [{ message: 'Could no
 const REVIEW_STATES = { COMMENT: 'COMMENTED', APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED' };
 const GIT_PATH = /^\/([^/]+\/[^/]+?)(?:\.git)?\/(info\/refs|git-upload-pack|git-receive-pack)$/;
 const AUTHOR = { GIT_AUTHOR_NAME: BOT, GIT_AUTHOR_EMAIL: 'bot@example.com', GIT_COMMITTER_NAME: BOT, GIT_COMMITTER_EMAIL: 'bot@example.com' };
-
 const run = promisify(execFile);
 const isOpen = ({ state }) => state === 'open';
+const isMerged = ({ merged_at }) => merged_at !== null;
+const isRaw = ({ text }) => text !== undefined;
 const isAll = (state) => state === 'all';
 const isPush = (service) => service === 'git-receive-pack';
 const isSame = (one, other) => one.toLowerCase() === other.toLowerCase();
@@ -92,25 +93,37 @@ function passwordOf({ headers: { authorization = '' } }) {
 
 function findPull({ pulls }, repository, number) {
   const wanted = Number(number);
-  const pull = pulls.find((one) => isSame(one.repository, repository) && one.number === wanted);
+  const pull = [...pulls.values()].find((one) => isSame(one.repository, repository) && one.number === wanted);
 
   return pull;
 }
 
 const nodeIdOf = ({ repository, number }) => `PR_${repository}#${number}`;
-const stateOf = ({ merged_at, state }) => (merged_at ? 'MERGED' : state.toUpperCase());
+const stateOf = (pull) => (isMerged(pull) ? 'MERGED' : pull.state.toUpperCase());
+
+// NOTE: a pull request is replaced, never changed; `changes` go on top of its newest version, as git may have taken a while
+function savePull({ pulls }, pull, changes = {}) {
+  const id = nodeIdOf(pull);
+  const saved = { ...pull, ...pulls.get(id), ...changes };
+
+  pulls.set(id, saved);
+
+  return saved;
+}
 
 function toPull(pull) {
   const { repository, number, title, body, draft, state, merged_at, branch, sha, base } = pull;
+  const node_id = nodeIdOf(pull);
+  const merged = isMerged(pull);
   const view = {
     number,
-    node_id: nodeIdOf(pull),
+    node_id,
     html_url: `https://github.com/${repository}/pull/${number}`,
     title,
     body,
     draft,
     state,
-    merged: merged_at !== null,
+    merged,
     merged_at,
     merged_by: merged_at && { login: BOT },
     user: { login: BOT },
@@ -122,11 +135,12 @@ function toPull(pull) {
 }
 
 // NOTE: GitHub keeps the head of every pull request in a ref too, which the review agent fetches
-async function readHead(github, pull) {
-  const { repository, branch, number } = pull;
+async function readHead(github, { repository, branch, number }) {
+  const sha = await git(github, repository, 'rev-parse', `refs/heads/${branch}`);
 
-  pull.sha = await git(github, repository, 'rev-parse', `refs/heads/${branch}`);
-  await git(github, repository, 'update-ref', `refs/pull/${number}/head`, pull.sha);
+  await git(github, repository, 'update-ref', `refs/pull/${number}/head`, sha);
+
+  return sha;
 }
 
 async function isPushed(github, repository, branch) {
@@ -146,12 +160,10 @@ async function openPull(github, [repository], { body: { title, body = '', head, 
 
   if (!isKnown) return { status: 422, body: { message: `Validation Failed: no branch ${head}` } };
 
-  const number = github.pulls.filter((one) => one.repository === repository).length + 1;
-  const pull = { repository, number, title, body, draft, state: 'open', merged_at: null, branch: head, base, reviews: [] };
-
-  await readHead(github, pull);
-  github.pulls.push(pull);
-
+  const { length: earlier } = [...github.pulls.values()].filter((one) => one.repository === repository);
+  const number = earlier + 1;
+  const sha = await readHead(github, { repository, branch: head, number });
+  const pull = savePull(github, { repository, number, title, body, draft, state: 'open', merged_at: null, branch: head, sha, base, reviews: [] });
   const view = toPull(pull);
 
   return { status: 201, body: view };
@@ -160,7 +172,7 @@ async function openPull(github, [repository], { body: { title, body = '', head, 
 function listPulls({ pulls }, [repository], { query }) {
   const { head = '', state = 'open' } = Object.fromEntries(query);
   const [, branch] = head.split(':');
-  const matching = pulls.filter((one) => one.repository === repository && (!branch || one.branch === branch) && (isAll(state) || one.state === state));
+  const matching = [...pulls.values()].filter((one) => one.repository === repository && (!branch || one.branch === branch) && (isAll(state) || one.state === state));
   const listed = matching.reverse().map(toPull);
 
   return { status: 200, body: listed };
@@ -172,10 +184,9 @@ function getPull(_github, pull) {
   return { status: 200, body: view };
 }
 
-function updatePull(_github, pull, { body: { state = pull.state, title = pull.title, body = pull.body } }) {
-  Object.assign(pull, { state, title, body });
-
-  const view = toPull(pull);
+function updatePull(github, pull, { body: { state = pull.state, title = pull.title, body = pull.body } }) {
+  const updated = savePull(github, pull, { state, title, body });
+  const view = toPull(updated);
 
   return { status: 200, body: view };
 }
@@ -219,7 +230,7 @@ async function mergePull(github, pull, { body: { sha = pull.sha, commit_title: t
   const merged_at = new Date().toISOString();
 
   await git(github, repository, 'update-ref', `refs/heads/${base}`, commit, parent);
-  Object.assign(pull, { state: 'closed', merged_at });
+  savePull(github, pull, { state: 'closed', merged_at });
 
   return { status: 200, body: { sha: commit, merged: true, message: 'Pull Request successfully merged' } };
 }
@@ -254,28 +265,28 @@ function reviewsOf(pull) {
   return { state, headRefOid: pull.sha, baseRefName: pull.base, mergeable: 'MERGEABLE', latestOpinionatedReviews: { nodes: [] }, reviews: { nodes: [] } };
 }
 
-function markReady(pull) {
-  pull.draft = false;
+function markReady(github, pull) {
+  savePull(github, pull, { draft: false });
 
   return { markPullRequestReadyForReview: { clientMutationId: null } };
 }
 
 const QUERIES = {
   markPullRequestReadyForReview: markReady,
-  latestOpinionatedReviews: (pull) => ({ repository: { pullRequest: reviewsOf(pull) } }),
-  statusCheckRollup: (pull) => ({ repository: { pullRequest: checksOf(pull) } }),
+  latestOpinionatedReviews: (_github, pull) => ({ repository: { pullRequest: reviewsOf(pull) } }),
+  statusCheckRollup: (_github, pull) => ({ repository: { pullRequest: checksOf(pull) } }),
 };
 
 function graphql(github, _params, { body: { query = '', variables = {} } }) {
   const { id, owner, name, number } = variables;
-  const pull = id ? github.pulls.find((one) => nodeIdOf(one) === id) : findPull(github, `${owner}/${name}`, number);
+  const pull = id ? github.pulls.get(id) : findPull(github, `${owner}/${name}`, number);
   const field = Object.keys(QUERIES).find((one) => query.includes(one));
 
   if (!field) return undefined;
 
   if (!pull) return NO_NODE;
 
-  const data = QUERIES[field](pull);
+  const data = QUERIES[field](github, pull);
 
   return { status: 200, body: { data } };
 }
@@ -354,7 +365,7 @@ const APP_ROUTES = [
   { method: 'GET', path: /^\/orgs\/([^/]+)\/installation$/, handle: getInstallation },
   { method: 'GET', path: /^\/app\/installations$/, handle: listInstallations },
   { method: 'GET', path: /^\/app$/, handle: getApp },
-  { method: 'POST', path: /^\/app\/installations\/7\/access_tokens$/, handle: mintToken },
+  { method: 'POST', path: new RegExp(`^/app/installations/${INSTALLATION_ID}/access_tokens$`), handle: mintToken },
 ];
 
 const TOKEN_ROUTES = [
@@ -393,12 +404,13 @@ async function replyTo(github, req, { pathname, searchParams: query }) {
 
 async function answerApi(github, req, res, url) {
   const reply = await replyTo(github, req, url);
-  const { status, body, text } = reply ?? NOT_FOUND;
+  const answer = reply ?? NOT_FOUND;
+  const { status, body, text } = answer;
 
   github.log({ method: req.method, path: url.pathname, status, ...(!reply && { unknown: true }) });
 
-  if (text === undefined) sendJson(res, status, body);
-  else res.writeHead(status, { 'Content-Type': 'application/vnd.github.raw+json' }).end(text);
+  if (isRaw(answer)) res.writeHead(status, { 'Content-Type': 'application/vnd.github.raw+json' }).end(text);
+  else sendJson(res, status, body);
 }
 
 // NOTE: REMOTE_USER is needed, as git takes a push only from someone who signed in
@@ -435,13 +447,18 @@ function parseCgi(output) {
 }
 
 async function updateHeads(github, repository) {
-  const open = github.pulls.filter((one) => one.repository === repository && isOpen(one));
+  const open = [...github.pulls.values()].filter((one) => one.repository === repository && isOpen(one));
 
-  for (const pull of open) await readHead(github, pull);
+  for (const pull of open) {
+    const sha = await readHead(github, pull);
+
+    savePull(github, pull, { sha });
+  }
 }
 
 async function answerGit(github, req, res, url, [, repository, service]) {
-  const isKnown = github.tokens.has(passwordOf(req));
+  const password = passwordOf(req);
+  const isKnown = github.tokens.has(password);
 
   github.log({ method: req.method, path: url.pathname, status: isKnown ? 200 : 401 });
 
@@ -461,10 +478,11 @@ async function answerGit(github, req, res, url, [, repository, service]) {
 
 // NOTE: `publicKey` is that of the App `appId`; `repository` is owner/name, made with one commit on main
 export function createGitHub({ appId, publicKey, repository, log }) {
-  const root = mkdtempSync(join(tmpdir(), 'fake-github-'));
+  const prefix = join(tmpdir(), 'fake-github-');
+  const root = mkdtempSync(prefix);
   const key = createPublicKey(publicKey);
   const [owner] = repository.split('/');
-  const github = { appId, key, repository, owner, root, log, tokens: new Set(), pulls: [] };
+  const github = { appId, key, repository, owner, root, log, tokens: new Set(), pulls: new Map() };
 
   async function handle(req, res) {
     const url = new URL(req.url, 'https://github.com');

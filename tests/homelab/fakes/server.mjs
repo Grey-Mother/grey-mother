@@ -7,8 +7,10 @@ import { readFileSync } from 'fs';
 const HTTPS_PORT = 443;
 
 export function sendJson(res, status, body) {
+  const text = JSON.stringify(body);
+
   res.writeHead(status, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify(body));
+  res.end(text);
 }
 
 export async function readJson(req) {
@@ -20,7 +22,9 @@ export async function readJson(req) {
 
 // NOTE: one JSON object per line, which scenario.mjs reads with "docker compose logs"; never log a token
 export function logLine(entry) {
-  console.log(JSON.stringify(entry));
+  const line = JSON.stringify(entry);
+
+  console.log(line);
 }
 
 // NOTE: a bug in a fake must show up as a 500 in the log, not as a request that never ends
@@ -39,7 +43,10 @@ function answerWith(handle, log) {
 // NOTE: the server of a container, with the certificate run.sh made
 export function serveTls(handle) {
   const { TLS_KEY, TLS_CERT } = process.env;
-  const server = createTlsServer({ key: readFileSync(TLS_KEY), cert: readFileSync(TLS_CERT) }, answerWith(handle, logLine));
+  const key = readFileSync(TLS_KEY);
+  const cert = readFileSync(TLS_CERT);
+  const listener = answerWith(handle, logLine);
+  const server = createTlsServer({ key, cert }, listener);
 
   server.listen(HTTPS_PORT);
   process.on('SIGTERM', () => process.exit(0));
@@ -47,7 +54,8 @@ export function serveTls(handle) {
 
 // NOTE: for the unit tests: plain HTTP on a free port
 export async function serveLocally(handle, log) {
-  const server = createServer(answerWith(handle, log));
+  const listener = answerWith(handle, log);
+  const server = createServer(listener);
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 

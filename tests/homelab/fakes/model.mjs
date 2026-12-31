@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto';
 
 const MODEL = 'claude-opus-5-6';
 const MAX_LOGGED = 2_000;
+const USAGE = { input_tokens: 10, output_tokens: 5 };
 const CALLS = ['POST /v1/messages', 'GET /v1/models'];
 const MODELS = { data: [{ type: 'model', id: MODEL, display_name: 'Claude Opus 5.6', created_at: '2026-01-01T00:00:00Z' }], has_more: false };
 const NO_BODY = { type: 'error', error: { type: 'invalid_request_error', message: 'messages: Field required' } };
@@ -62,6 +63,7 @@ function resultsOf({ messages = [] }) {
 }
 
 function toEvents({ content, stop_reason, ...message }) {
+  const { output_tokens } = message.usage;
   const blocks = content.flatMap((block, index) => {
     const [start, delta] =
       isToolUse(block)
@@ -78,16 +80,19 @@ function toEvents({ content, stop_reason, ...message }) {
   return [
     { type: 'message_start', message: { ...message, content: [], stop_reason: null } },
     ...blocks,
-    { type: 'message_delta', delta: { stop_reason, stop_sequence: null }, usage: { output_tokens: 5 } },
+    { type: 'message_delta', delta: { stop_reason, stop_sequence: null }, usage: { output_tokens } },
     { type: 'message_stop' },
   ];
 }
 
-// NOTE: the names of the credentials a request has, never their values
+// NOTE: the names of the credentials a request has, never their values; as in the real API, each counts only in its own header
 function credentialsOf({ planToken, apiKey }, { headers }) {
-  const known = { [planToken]: 'plan token', [apiKey]: 'api key' };
-  const sent = [headers.authorization?.replace(/^Bearer /, ''), headers['x-api-key']].filter(Boolean);
-  const names = sent.map((value) => known[value] ?? 'unknown');
+  const slots = [
+    { sent: headers.authorization, expected: `Bearer ${planToken}`, name: 'plan token' },
+    { sent: headers['x-api-key'], expected: apiKey, name: 'api key' },
+  ];
+
+  const names = slots.filter(({ sent }) => sent).map(({ sent, expected, name }) => (sent === expected ? name : 'unknown'));
 
   return names;
 }
@@ -109,7 +114,7 @@ function toMessage(step, model) {
   const id = `msg_${randomUUID().replaceAll('-', '')}`;
   const stop_reason = isToolUse(step) ? 'tool_use' : 'end_turn';
 
-  return { id, type: 'message', role: 'assistant', model, content: [step], stop_reason, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 5 } };
+  return { id, type: 'message', role: 'assistant', model, content: [step], stop_reason, stop_sequence: null, usage: USAGE };
 }
 
 function sendMessage(res, message, isStream) {
@@ -120,8 +125,9 @@ function sendMessage(res, message, isStream) {
   }
 
   const events = toEvents(message).map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+  const text = events.join('');
 
-  res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(events.join(''));
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' }).end(text);
 }
 
 async function answerMessages(settings, res, body, entry) {
@@ -129,7 +135,8 @@ async function answerMessages(settings, res, body, entry) {
   const station = stationOf(body);
   const step = nextStep(settings, station, body);
   const message = toMessage(step, model);
-  const results = JSON.stringify(resultsOf(body)).slice(0, MAX_LOGGED);
+  const found = resultsOf(body);
+  const results = JSON.stringify(found).slice(0, MAX_LOGGED);
 
   settings.log({ ...entry, status: 200, model, station, answer: step.type, tools: tools.length, results });
 
@@ -181,7 +188,8 @@ export function createModel({ planToken, apiKey, repository, buildPauseMs = 0, l
 
 if (import.meta.main) {
   const { PLAN_TOKEN, API_KEY, REPOSITORY, BUILD_PAUSE_MS } = process.env;
-  const { handle } = createModel({ planToken: PLAN_TOKEN, apiKey: API_KEY, repository: REPOSITORY, buildPauseMs: Number(BUILD_PAUSE_MS), log: logLine });
+  const buildPauseMs = Number(BUILD_PAUSE_MS);
+  const { handle } = createModel({ planToken: PLAN_TOKEN, apiKey: API_KEY, repository: REPOSITORY, buildPauseMs, log: logLine });
 
   serveTls(handle);
 }
