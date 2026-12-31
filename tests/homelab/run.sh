@@ -158,6 +158,10 @@ done
 
 holds '.services | has("litellm") | not' || fail 'LiteLLM is there without its profile'
 docker compose --profile litellm config --services | grep -x litellm > /dev/null || fail 'LiteLLM is not there with its profile'
+docker compose --profile litellm config --format json | jq -e '.services.litellm.networks | keys == ["agents"]' > /dev/null ||
+  fail "LiteLLM is in another network than the agents', where the firewall does not hold for it"
+holds '.services.firewall.volumes[] | select(.target == "/run/xtables.lock") | .source == "/dev/null" and .bind.create_host_path != true' ||
+  fail 'the firewall mounts a lock nobody asked for, or lets Docker create it as a folder'
 holds '.services.forge.environment | .LLM_BASE_URL == "" and .RUN_REQUESTED_TIMEOUT == "86400000"' ||
   fail 'forge does not get an empty LLM_BASE_URL and a RUN_REQUESTED_TIMEOUT of 24 hours'
 holds '.services["forge-controller"].environment | has("RUN_POLL_INTERVAL_MS") | not' ||

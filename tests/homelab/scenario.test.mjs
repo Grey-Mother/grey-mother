@@ -1,26 +1,33 @@
 // NOTE: only how scenario.mjs ends when it cannot watch the agents; the scenarios themselves need Docker
+import { beforeEach, describe, it } from 'node:test';
 import { runScenario } from '../utils/docker.mjs';
-import { describe, it } from 'node:test';
+import { randomUUID } from 'crypto';
 import assert from 'assert/strict';
 
 describe('scenario.mjs', () => {
-  const CREATED = '{"Action":"create","Actor":{"ID":"abc","Attributes":{"name":"agent-1","forge.role":"agent","forge.run-id":"run-1"}}}';
+  let id;
+  let created;
 
-  const failures = [
-    { name: 'docker events ends early', docker: { events: 'exit 3' }, message: /^Error: "docker events" ended early, with 3$/m },
-    {
-      name: 'a container is gone before it is looked at',
-      docker: { events: `echo '${CREATED}'; exec sleep 5 2> /dev/null`, inspect: 'echo "No such object: abc" >&2; exit 1' },
-      message: /^Error: Command failed: docker inspect abc\nNo such object: abc$/m,
-    },
-  ];
+  beforeEach(() => {
+    const runId = randomUUID();
 
-  for (const { name, docker, message } of failures) {
-    it(`fails and says why when ${name}`, () => {
-      const { status, stderr } = runScenario(docker);
+    id = randomUUID();
+    created = JSON.stringify({ Action: 'create', Actor: { ID: id, Attributes: { name: 'agent', 'forge.role': 'agent', 'forge.run-id': runId } } });
+  });
 
-      assert.equal(status, 1);
-      assert.match(stderr, message);
-    });
-  }
+  it('fails and says why when docker events ends early', () => {
+    const { status, stderr } = runScenario({ events: 'exit 3' });
+
+    assert.equal(status, 1);
+    assert.match(stderr, /^Error: "docker events" ended early, with 3$/m);
+  });
+
+  it('fails and says why when a container is gone before it is looked at', () => {
+    const events = `echo '${created}'; exec sleep 5 2> /dev/null`;
+    const { status, stderr } = runScenario({ events, inspect: `echo "No such object: ${id}" >&2; exit 1` });
+    const message = new RegExp(`^Error: Command failed: docker inspect ${id}\\nNo such object: ${id}$`, 'm');
+
+    assert.equal(status, 1);
+    assert.match(stderr, message);
+  });
 });

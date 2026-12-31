@@ -301,8 +301,9 @@ async function restartControllerInBuild(seen) {
   compose('restart', 'forge-controller');
 
   const running = docker('ps', '--quiet', '--no-trunc').split('\n');
+  const isRunning = running.includes(id);
 
-  assert.ok(running.includes(id), 'The build did not outlast the restart of the controller, so this proved nothing');
+  assert.ok(isRunning, 'The build did not outlast the restart of the controller, so this proved nothing');
   say('The controller restarted during the build');
 }
 
@@ -340,6 +341,15 @@ function checkPlanScenario(seen, runs) {
   assert.doesNotMatch(containers, /kafka|litellm/i);
 }
 
+async function waitForCleanup() {
+  await waitFor('the agents to be removed', CLEANUP_MS, () => {
+    const left = agentContainers();
+    const isGone = isEmpty(left);
+
+    return isGone;
+  });
+}
+
 async function planScenario() {
   const seen = watchAgents();
   const { metadata, data } = await waitForForge();
@@ -366,13 +376,7 @@ async function planScenario() {
 
   const { runs } = await waitForMerge();
 
-  await waitFor('the agents to be removed', CLEANUP_MS, () => {
-    const left = agentContainers();
-    const isGone = isEmpty(left);
-
-    return isGone;
-  });
-
+  await waitForCleanup();
   checkPlanScenario(seen, runs);
 }
 
@@ -419,6 +423,9 @@ const scenarios = { plan: planScenario, 'api-key': apiKeyScenario };
 
 try {
   await scenarios[process.argv[2]]();
+
+  if (watchError) throw watchError;
+
   say('Passed');
   process.exit(0);
 } catch (err) {

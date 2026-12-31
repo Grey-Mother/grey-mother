@@ -86,6 +86,7 @@ describe('the firewall', () => {
     standIn(machine, 'iptables-nft', NO_CHAIN);
     standIn(machine, 'iptables-legacy', HAS_CHAIN);
     standIn(machine, 'iptables-legacy-restore', `cat > "${machine.dir}/rules.txt"`);
+    rmSync(machine.lock);
     writeFileSync(machine.lock, '');
 
     const running = start(machine, 'firewall.sh');
@@ -94,15 +95,16 @@ describe('the firewall', () => {
 
     const status = check(machine);
     const rules = readRules();
+    const hasJump = rules.includes('-I DOCKER-USER 1 -i forge-agents -j FORGE-AGENTS');
 
     assert.equal(status, 0);
-    assert.ok(rules.includes('-I DOCKER-USER 1 -i forge-agents -j FORGE-AGENTS'));
+    assert.ok(hasJump);
   });
 
   const failures = [
     { name: 'Docker does not use iptables', stub: ['iptables-nft', NO_CHAIN], message: /iptables-nft: No chain by that name iptables-legacy: No chain/ },
     { name: 'the rules are refused', stub: ['iptables-nft-restore', 'echo "Bad rule" >&2; exit 2'], message: /Bad rule/ },
-    { name: "iptables-legacy has no lock of this machine's", stub: ['iptables-legacy', HAS_CHAIN], message: /Docker uses iptables-legacy here\. Set XTABLES_LOCK=\S+ in \.env/ },
+    { name: "iptables-legacy has no lock of this machine's", stub: ['iptables-legacy', HAS_CHAIN], message: /^No agent will start: Docker uses iptables-legacy here\. Set XTABLES_LOCK=\/xtables\.lock in \.env$/m },
   ];
 
   for (const { name, stub, message } of failures) {
@@ -115,8 +117,9 @@ describe('the firewall', () => {
       await waitFor(() => running.output.includes('could not be applied'));
 
       const status = check(machine);
+      const output = running.output.replaceAll(machine.dir, '');
 
-      assert.match(running.output, message);
+      assert.match(output, message);
       assert.equal(status, 1);
     });
   }

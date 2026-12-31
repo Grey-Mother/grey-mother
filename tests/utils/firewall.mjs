@@ -1,5 +1,5 @@
 // NOTE: firewall.sh and the entrypoints of compose.yaml in a folder of their own, with stand-ins for iptables and this machine's files
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'fs';
 import { spawn, spawnSync } from 'child_process';
 import { join, resolve } from 'path';
 import { tmpdir } from 'os';
@@ -76,6 +76,8 @@ export function createMachine() {
   writeFileSync(machine.bootId, 'this-boot\n');
   writeIn(machine, 'host/resolv.conf', 'nameserver 127.0.0.53\nnameserver 192.168.1.1\nnameserver fe80::1\n');
   writeIn(machine, 'host/systemd-resolve/resolv.conf', 'nameserver 192.168.1.1\nnameserver 9.9.9.9\n');
+  // NOTE: what compose.yaml mounts there unless XTABLES_LOCK is set
+  symlinkSync('/dev/null', machine.lock);
   installScripts(machine);
   standIn(machine, 'iptables-nft', HAS_CHAIN);
   standIn(machine, 'iptables-nft-restore', `cat > "${dir}/rules.txt"`);

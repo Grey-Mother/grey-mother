@@ -215,15 +215,16 @@ docker compose exec -T postgres pg_dump -U forge -Fc forge > forge.dump
 
 To restore it, use the version of the bundle the copy was made with. To undo an upgrade, unpack the old
 version over the new one first, and do not start it before the copy is back. This replaces the whole
-database:
+database. When a command fails, the next ones do not run; solve that before you start Forge:
 
 ```bash
-docker compose stop forge forge-controller
-docker compose up -d --wait postgres
-docker compose exec -T postgres dropdb -U forge --force forge
-docker compose exec -T postgres createdb -U forge forge
-docker compose exec -T postgres pg_restore -U forge -d forge --single-transaction < forge.dump
-docker compose up -d
+ls forge.dump &&
+  docker compose stop forge forge-controller &&
+  docker compose up -d --wait postgres &&
+  docker compose exec -T postgres dropdb -U forge --force forge &&
+  docker compose exec -T postgres createdb -U forge forge &&
+  docker compose exec -T postgres pg_restore -U forge -d forge --single-transaction < forge.dump &&
+  docker compose up -d
 ```
 
 ## Remove

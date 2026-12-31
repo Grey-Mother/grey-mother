@@ -11,6 +11,7 @@ import { promisify } from 'util';
 import { join } from 'path';
 
 describe('the fake GitHub', () => {
+  const REFUSED_BY_GIT = /^fatal: Authentication failed for 'http:\/\/127\.0\.0\.1:\d+\/forge-e2e\/hello\.git\/'$/m;
   const PULLS = `/repos/${Fake.REPOSITORY}/pulls`;
   const NOT_FOUND = { status: 404, body: { message: 'Not Found' } };
   const NOT_MERGEABLE = { status: 405, body: { message: 'Pull Request is not mergeable' } };
@@ -98,7 +99,6 @@ describe('the fake GitHub', () => {
     const { sha, status, pull } = await Fake.openDraft(github);
     const head = encodeURIComponent(`forge-e2e:${Fake.BRANCH}`);
     const listed = await Fake.call(github, 'GET', `${PULLS}?head=${head}&state=all&per_page=100`);
-
     const expected = expectedPull({ sha });
 
     assert.deepEqual({ status, body: pull }, { status: 201, body: expected });
@@ -123,7 +123,6 @@ describe('the fake GitHub', () => {
     const reviews = await Fake.call(github, 'GET', `${PULLS}/1/reviews?per_page=100&page=1`);
     const { submitted_at } = review.body;
     const submitted = Date.parse(submitted_at);
-
     const expected = expectedReview({ sha, submitted_at, body: 'Fine.' });
 
     assert.ok(submitted);
@@ -246,12 +245,12 @@ describe('the fake GitHub', () => {
     const own = Fake.remote(github);
     const other = Fake.remote(github, 'ghs_other');
 
-    await assert.rejects(() => Fake.git(github, 'clone', '--quiet', other, 'other'), /Authentication failed/);
+    await assert.rejects(() => Fake.git(github, 'clone', '--quiet', other, 'other'), REFUSED_BY_GIT);
 
     const revoked = await Fake.call(github, 'DELETE', '/installation/token');
 
     assert.deepEqual(revoked, { status: 204, body: undefined });
-    await assert.rejects(() => Fake.git(github, 'clone', '--quiet', own, 'revoked'), /Authentication failed/);
+    await assert.rejects(() => Fake.git(github, 'clone', '--quiet', own, 'revoked'), REFUSED_BY_GIT);
   });
 
   it('knows only the organization that has the App', async () => {
@@ -332,7 +331,6 @@ describe('the fake GitHub', () => {
 
       const pull = await Fake.call(github, 'GET', `${PULLS}/1`);
       const sha = await Fake.git(github, '-C', 'workspace/hello', 'rev-parse', 'HEAD');
-
       const expected = expectedPull({ sha, title: 'feat: say hello', body: 'Adds hello.txt.' });
       const input = JSON.stringify([{ repository: Fake.REPOSITORY, number: 1 }]);
 
@@ -379,6 +377,10 @@ describe('the fake model', () => {
     return { status: res.status, body };
   }
 
+  const isBlockStart = ({ type }) => type === 'content_block_start';
+  const isBlockDelta = ({ type }) => type === 'content_block_delta';
+  const isMessageDelta = ({ type }) => type === 'message_delta';
+
   function parseEvent(line) {
     const json = line.slice(DATA.length);
     const event = JSON.parse(json);
@@ -389,9 +391,9 @@ describe('the fake model', () => {
   // NOTE: the content and the end of a streamed message, without its random ids
   function readStream({ status, text }) {
     const events = text.split('\n').filter((line) => line.startsWith(DATA)).map(parseEvent);
-    const { content_block: block } = events.find(({ type }) => type === 'content_block_start');
-    const { delta } = events.find(({ type }) => type === 'content_block_delta');
-    const { delta: end } = events.find(({ type }) => type === 'message_delta');
+    const { content_block: block } = events.find(isBlockStart);
+    const { delta } = events.find(isBlockDelta);
+    const { delta: end } = events.find(isMessageDelta);
 
     return { status, block, delta, stop_reason: end.stop_reason };
   }
