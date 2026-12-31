@@ -64,8 +64,11 @@ function modelCalls() {
 function keepLog(id, name) {
   const file = join(E2E_LOGS, `${name}.log`);
   const log = createWriteStream(file);
-  const { stdout, stderr } = spawn('docker', ['logs', '--follow', id]);
+  const child = spawn('docker', ['logs', '--follow', id]);
+  const { stdout, stderr } = child;
 
+  child.on('error', keepError);
+  log.on('error', keepError);
   stdout.pipe(log, { end: false });
   stderr.pipe(log, { end: false });
 }
@@ -115,6 +118,9 @@ function watchAgents() {
 
     keepError(err);
   });
+
+  // NOTE: it never ends by itself, and holds the caller's stderr open
+  process.on('exit', () => events.kill());
 
   createInterface({ input: events.stdout }).on('line', (line) => {
     try {
@@ -273,7 +279,9 @@ async function checkNothingStartsWithoutFirewall(seen) {
   await waitFor('the controller to stop and wait for the firewall', START_MS, () => {
     const log = compose('logs', '--since', stopped, 'forge-controller');
 
-    return log.includes('Waiting for the firewall');
+    const isWaiting = log.includes('Waiting for the firewall');
+
+    return isWaiting;
   });
 
   await createTicket('Say hello');

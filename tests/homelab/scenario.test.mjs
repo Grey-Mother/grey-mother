@@ -22,8 +22,9 @@ describe('scenario.mjs', () => {
     assert.match(stderr, /^Error: "docker events" ended early, with 3$/m);
   });
 
+  // NOTE: the sleep outlasts the limit of runScenario, so this also fails when the script leaves "docker events" behind
   it('fails and says why when a container is gone before it is looked at', () => {
-    const events = `echo '${created}'; exec sleep 5 2> /dev/null`;
+    const events = `echo '${created}'; exec sleep 60`;
     const { status, stderr } = runScenario({ events, inspect: `echo "No such object: ${id}" >&2; exit 1` });
     const message = new RegExp(`^Error: Command failed: docker inspect ${id}\\nNo such object: ${id}$`, 'm');
 
