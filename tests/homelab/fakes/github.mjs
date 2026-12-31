@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync } from 'fs';
 import { pipeline } from 'stream/promises';
 import { buffer } from 'stream/consumers';
 import { promisify } from 'util';
+import { once } from 'events';
 import { tmpdir } from 'os';
 import { join } from 'path';
 
@@ -281,8 +282,9 @@ function graphql(github, _params, { body: { query = '', variables = {} } }) {
 
 function getInstallation({ owner }, [login]) {
   const isInstalled = isSame(login, owner);
+  const reply = isInstalled ? { status: 200, body: { id: INSTALLATION_ID } } : NOT_FOUND;
 
-  return isInstalled ? { status: 200, body: { id: INSTALLATION_ID } } : NOT_FOUND;
+  return reply;
 }
 
 function listInstallations({ owner }) {
@@ -415,7 +417,7 @@ async function askBackend({ root }, req, { search }, repository, service) {
   };
 
   const child = spawn('git', ['http-backend'], { env, stdio: ['pipe', 'pipe', 'inherit'] });
-  const [output] = await Promise.all([buffer(child.stdout), pipeline(req, child.stdin)]);
+  const [output] = await Promise.all([buffer(child.stdout), pipeline(req, child.stdin), once(child, 'close')]);
 
   return output;
 }

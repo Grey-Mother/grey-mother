@@ -1,95 +1,40 @@
 // NOTE: firewall.sh and the controller's entrypoint, run with stand-ins for iptables, node and this machine's files
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { NO_CHAIN, check, createMachine, removeMachine, standIn, start } from '../utils/firewall.mjs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { spawn, spawnSync } from 'child_process';
 import { setTimeout } from 'timers/promises';
-import { join, resolve } from 'path';
 import assert from 'assert/strict';
-import { tmpdir } from 'os';
+import { join } from 'path';
 
 describe('the firewall', () => {
-  const HOMELAB = resolve(import.meta.dirname, '../../homelab');
   const LIMIT_MS = 15_000;
   const POLL_MS = 50;
-  const HAS_CHAIN = 'case "$*" in *"-S DOCKER-USER"*) exit 0 ;; *) exit 1 ;; esac';
-  const NO_CHAIN = 'echo "No chain by that name" >&2; exit 1';
 
-  let dir;
-  let marker;
-  let bootId;
-  let children;
+  let machine;
 
-  function standIn(name, script) {
-    const path = join(dir, 'bin', name);
+  const isHealthy = (status) => status === 0;
 
-    writeFileSync(path, `#!/bin/sh\n${script}\n`);
-    chmodSync(path, 0o755);
-  }
-
-  // NOTE: the same script, with its fixed paths moved into the test's folder
-  function local(script) {
-    const moved = script
-      .replaceAll('/run/forge-firewall', join(dir, 'run'))
-      .replaceAll('/proc/sys/kernel/random/boot_id', join(dir, 'boot_id'))
-      .replaceAll('/host/', `${dir}/host/`);
-
-    return moved;
-  }
-
-  const env = () => ({ PATH: `${join(dir, 'bin')}:${process.env.PATH}` });
-
-  function start(file) {
-    const child = spawn('sh', [file], { env: env(), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
-    const running = { child, output: '', ended: new Promise((done) => child.on('exit', done)) };
-
-    for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => (running.output += data));
-    children.push(child);
-
-    return running;
-  }
-
-  async function waitFor(check) {
+  async function waitFor(holds) {
     const end = Date.now() + LIMIT_MS;
 
-    while (!check()) {
-      assert.ok(Date.now() < end, `not within ${LIMIT_MS} ms: ${check}`);
+    while (!holds()) {
+      assert.ok(Date.now() < end, `not within ${LIMIT_MS} ms: ${holds}`);
       await setTimeout(POLL_MS);
     }
   }
 
-  function check() {
-    const { status } = spawnSync('sh', [join(dir, 'firewall.sh'), 'check'], { env: env() });
-
-    return status;
-  }
-
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), 'firewall-'));
-    marker = join(dir, 'run/boot-id');
-    bootId = join(dir, 'boot_id');
-    children = [];
-    for (const name of ['bin', 'run', 'host/systemd-resolve']) mkdirSync(join(dir, name), { recursive: true });
-    writeFileSync(bootId, 'this-boot\n');
-    writeFileSync(join(dir, 'host/resolv.conf'), 'nameserver 127.0.0.53\nnameserver 192.168.1.1\nnameserver fe80::1\n');
-    writeFileSync(join(dir, 'host/systemd-resolve/resolv.conf'), 'nameserver 192.168.1.1\nnameserver 9.9.9.9\n');
-    writeFileSync(join(dir, 'firewall.sh'), local(readFileSync(join(HOMELAB, 'firewall.sh'), 'utf8')));
-    standIn('iptables-nft', HAS_CHAIN);
-    standIn('iptables-nft-restore', `cat > "${dir}/rules.txt"`);
-    standIn('iptables-legacy', NO_CHAIN);
+    machine = createMachine();
   });
 
-  afterEach(() => {
-    // NOTE: the whole group, as a script's background jobs outlive it when it is not a container's first process
-    for (const { pid } of children) process.kill(-pid, 'SIGKILL');
-    rmSync(dir, { recursive: true, force: true });
-  });
+  afterEach(() => removeMachine(machine));
 
   it('allows DNS and public HTTPS, and refuses private ranges and all the rest', async () => {
-    const running = start(join(dir, 'firewall.sh'));
+    const running = start(machine, 'firewall.sh');
 
     await waitFor(() => running.output.includes('in place'));
 
-    const rules = readFileSync(join(dir, 'rules.txt'), 'utf8').split('\n');
+    const rules = readFileSync(join(machine.dir, 'rules.txt'), 'utf8').split('\n');
 
     assert.match(running.output, /DNS servers agents may ask directly: 192\.168\.1\.1 9\.9\.9\.9/);
     assert.deepEqual(rules.filter((line) => line.startsWith('-A FORGE-AGENTS ')), [
@@ -107,6 +52,7 @@ describe('the firewall', () => {
       '-A FORGE-AGENTS -p tcp --dport 443 -j RETURN',
       '-A FORGE-AGENTS -j REJECT',
     ]);
+
     assert.deepEqual(rules.filter((line) => line.startsWith('-I ')), [
       '-I DOCKER-USER 1 -i forge-agents -j FORGE-AGENTS',
       '-I INPUT 1 -i forge-agents -j FORGE-AGENTS-HOST',
@@ -114,15 +60,15 @@ describe('the firewall', () => {
   });
 
   it('is healthy for this boot only, and not once it stopped', async () => {
-    const running = start(join(dir, 'firewall.sh'));
+    const running = start(machine, 'firewall.sh');
 
-    await waitFor(() => existsSync(marker) && check() === 0);
-    writeFileSync(bootId, 'next-boot\n');
-    assert.equal(check(), 1);
-    writeFileSync(bootId, 'this-boot\n');
+    await waitFor(() => existsSync(machine.marker) && isHealthy(check(machine)));
+    writeFileSync(machine.bootId, 'next-boot\n');
+    assert.equal(check(machine), 1);
+    writeFileSync(machine.bootId, 'this-boot\n');
     running.child.kill('SIGTERM');
     await running.ended;
-    assert.equal(existsSync(marker), false);
+    assert.equal(existsSync(machine.marker), false);
   });
 
   const failures = [
@@ -132,33 +78,28 @@ describe('the firewall', () => {
 
   for (const { name, stub, message } of failures) {
     it(`is not healthy and says why when ${name}`, async () => {
-      standIn(...stub);
-      writeFileSync(marker, 'this-boot\n');
+      standIn(machine, ...stub);
+      writeFileSync(machine.marker, 'this-boot\n');
 
-      const running = start(join(dir, 'firewall.sh'));
+      const running = start(machine, 'firewall.sh');
 
       await waitFor(() => running.output.includes('could not be applied'));
       assert.match(running.output, message);
-      assert.equal(check(), 1);
+      assert.equal(check(machine), 1);
     });
   }
 
   it('holds the controller back until it is in place, and stops it when it is lost', async () => {
-    const compose = readFileSync(join(HOMELAB, 'compose.yaml'), 'utf8');
-    const [, block] = compose.match(/^ {4}entrypoint:\n {6}- sh\n {6}- -c\n {6}- \|\n((?: {8}.*\n)+)/m);
-    const script = block.replace(/^ {8}/gm, '').replaceAll('$$', () => '$');
+    standIn(machine, 'node', 'echo "started $*"; trap "echo stopped; exit 0" TERM; while true; do sleep 0.1; done');
+    writeFileSync(machine.marker, 'an-earlier-boot\n');
 
-    writeFileSync(join(dir, 'entrypoint.sh'), local(script));
-    standIn('node', 'echo "started $*"; trap "echo stopped; exit 0" TERM; while true; do sleep 0.1; done');
-    writeFileSync(marker, 'an-earlier-boot\n');
-
-    const running = start(join(dir, 'entrypoint.sh'));
+    const running = start(machine, 'entrypoint.sh');
 
     await waitFor(() => running.output.includes('Waiting for the firewall'));
     assert.doesNotMatch(running.output, /started/);
-    writeFileSync(marker, 'this-boot\n');
+    writeFileSync(machine.marker, 'this-boot\n');
     await waitFor(() => running.output.includes('started dist/index.js'));
-    rmSync(marker);
+    rmSync(machine.marker);
     await waitFor(() => running.output.includes('stopped'));
     assert.match(running.output, /not in place any more/);
   });
