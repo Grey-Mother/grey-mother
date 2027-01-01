@@ -1,0 +1,64 @@
+# On top of the bundle's compose.yaml, for run.sh, which sets the variables. The fakes answer under
+# the real names, so no address in the settings differs from production. Do not change here what the
+# test is about: LLM_BASE_URL, RUN_REQUESTED_TIMEOUT, the controller's user, the firewall.
+services:
+  migrate:
+    image: ${FORGE_IMAGE}
+
+  forge:
+    image: ${FORGE_IMAGE}
+    environment:
+      NODE_EXTRA_CA_CERTS: /etc/forge-e2e/ca.crt
+      # The fake's checks are there at once, so there is nothing to wait for.
+      CHECKS_GRACE: '0'
+      RUN_SWEEP_INTERVAL: '1000'
+    volumes:
+      - ${E2E_WORK}/authority/ca.crt:/etc/forge-e2e/ca.crt:ro
+    depends_on:
+      github: { condition: service_healthy }
+      model: { condition: service_healthy }
+
+  forge-ui:
+    image: ${FORGE_UI_IMAGE}
+
+  forge-controller:
+    image: ${FORGE_CONTROLLER_IMAGE}
+    environment:
+      AGENT_IMAGE: ${E2E_AGENT_IMAGE}
+
+  github:
+    build: ${E2E_TESTS}/fakes
+    command: [node, /fakes/github.mjs]
+    networks:
+      agents:
+        aliases: [github.com, api.github.com]
+    environment:
+      TLS_KEY: /etc/forge-e2e/server.key
+      TLS_CERT: /etc/forge-e2e/server.crt
+      REPOSITORY: ${E2E_REPOSITORY}
+      APP_ID: ${E2E_APP_ID}
+      APP_PUBLIC_KEY: /etc/forge-e2e/app.pub
+    volumes: &certificates
+      - ${E2E_WORK}/fakes:/etc/forge-e2e:ro
+    healthcheck: &listens
+      test: [CMD, bash, -c, '< /dev/tcp/127.0.0.1/443']
+      interval: 1s
+      timeout: 2s
+      retries: 30
+
+  model:
+    build: ${E2E_TESTS}/fakes
+    command: [node, /fakes/model.mjs]
+    networks:
+      agents:
+        aliases: [api.anthropic.com]
+    environment:
+      TLS_KEY: /etc/forge-e2e/server.key
+      TLS_CERT: /etc/forge-e2e/server.crt
+      REPOSITORY: ${E2E_REPOSITORY}
+      PLAN_TOKEN: ${E2E_PLAN_TOKEN}
+      API_KEY: ${E2E_API_KEY}
+      # Longer than the controller may take to stop and start, which scenario.mjs does meanwhile.
+      BUILD_PAUSE_MS: '60000'
+    volumes: *certificates
+    healthcheck: *listens

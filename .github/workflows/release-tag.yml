@@ -1,9 +1,10 @@
 # Publishes the chart, started by hand (Actions tab, "release:tag", Run workflow) by an admin.
 # The version is the one in chart/grey-mother/Chart.yaml: raise it in a pull request, together
 # with the component versions it names, and then run this. It
-#   1. checks the chart with the component charts named in Chart.lock
-#   2. publishes it to oci://ghcr.io/grey-mother/charts/grey-mother
-#   3. creates the tag vX.Y.Z and the GitHub release with its notes
+#   1. takes a ticket from plan to merge on the homelab bundle (homelab-e2e.yml), and stops if that fails
+#   2. checks the chart with the component charts named in Chart.lock, and makes the homelab bundle
+#   3. publishes the chart to oci://ghcr.io/grey-mother/charts/grey-mother
+#   4. creates the tag vX.Y.Z and the GitHub release with its notes and the bundle
 # A version that already has a tag is refused, so a release is never replaced.
 name: 'release:tag'
 run-name: 'release:tag by ${{ github.actor }}'
@@ -18,8 +19,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  e2e:
+    name: Homelab
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/homelab-e2e.yml
   release:
     name: Release
+    needs: e2e
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -59,6 +67,9 @@ jobs:
           helm dependency build chart/grey-mother
           helm lint chart/grey-mother --strict -f chart/grey-mother/ci/ci-values.yaml
           helm template grey-mother chart/grey-mother -f chart/grey-mother/ci/ci-values.yaml > /dev/null
+      # Before anything is published, so a broken bundle stops the release.
+      - name: Make the homelab bundle
+        run: scripts/homelab-bundle.sh "$RUNNER_TEMP/homelab"
       - name: Publish the chart
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -71,4 +82,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: v${{ steps.version.outputs.version }}
         run: |
-          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --generate-notes \
+            "$RUNNER_TEMP/homelab/forge-homelab-${TAG#v}.tar.gz"
