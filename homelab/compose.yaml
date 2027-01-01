@@ -239,7 +239,10 @@ services:
         bind: { create_host_path: false }
 
 networks:
-  backend: {}
+  # A container in two networks goes out through the one whose name sorts first. This name sorts
+  # before forge-agents, so forge's own traffic does not go through the agents' firewall.
+  backend:
+    name: forge-0-backend
   # The controller starts the agents in this network, by this name, and firewall.sh matches the
   # bridge's name. Only what agents need is in it.
   agents:

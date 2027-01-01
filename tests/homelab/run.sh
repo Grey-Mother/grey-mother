@@ -162,6 +162,7 @@ while read -r model; do
   grep -qx "  - model_name: $model" litellm/config.yaml || fail "litellm/config.yaml has no $model, which pipeline.yaml names"
 done < <(awk '$1 == "model:" { print $2 }' pipeline.yaml | sort -u)
 
+holds '.networks.backend.name < .networks.agents.name' || fail 'forge goes out through the network the firewall holds'
 holds '.services | has("litellm") | not' || fail 'LiteLLM is there without its profile'
 docker compose --profile litellm config --services | grep -x litellm > /dev/null || fail 'LiteLLM is not there with its profile'
 docker compose --profile litellm config --format json | jq -e '.services.litellm.networks | keys == ["agents"]' > /dev/null ||

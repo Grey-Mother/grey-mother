@@ -210,7 +210,8 @@ docker compose up -d
 Keep `.env`, `files/` and `compose.override.yaml` if you have one, and a copy of the database:
 
 ```bash
-docker compose exec -T postgres pg_dump -U forge -Fc forge > forge.dump.new &&
+(umask 077 && rm -f forge.dump.new &&
+  docker compose exec -T postgres pg_dump -U forge -Fc forge > forge.dump.new) &&
   mv forge.dump.new forge.dump
 ```
 
